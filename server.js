@@ -5,7 +5,8 @@ const multer=require("multer");
 const mammoth=require("mammoth");
 const pdfParse=require("pdf-parse");
 const {parseStatement,classify,infer,answerFromKnowledge,tokenize}=require("./reasoning");
-const app=express(),PORT=process.env.PORT||10000;\nconst upload=multer({storage:multer.memoryStorage(),limits:{fileSize:12*1024*1024,files:5}});
+const app=express(),PORT=process.env.PORT||10000;
+const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:12*1024*1024,files:5}});
 const pool=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_URL.includes("localhost")?false:{rejectUnauthorized:false}}):null;
 app.disable("x-powered-by");app.set("trust proxy",1);app.use(express.json({limit:"1mb"}));app.use(express.static(path.join(__dirname,"public")));
 async function initDb(){
