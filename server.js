@@ -107,6 +107,28 @@ async function readWebPage(item){
   return{...item,url,text};
  }catch(e){return{...item,text:"",error:e.message}}
 }
+
+function researchSentences(text){
+ return String(text||"").replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim()).filter(s=>s.length>=55&&s.length<=420&&!/^(cookie|privacy policy|sign in|subscribe|menu|skip to)/i.test(s));
+}
+function summarizeResearch(topic,pages){
+ const terms=tokenize(topic).filter(t=>t.length>2),ranked=[];
+ for(const page of pages)for(const sentence of researchSentences(page.text)){
+  const words=tokenize(sentence),hits=terms.filter(t=>words.includes(t)).length;
+  if(hits)ranked.push({sentence,page,hits,score:hits/Math.max(1,terms.length)});
+ }
+ ranked.sort((a,b)=>b.score-a.score||b.hits-a.hits);
+ const chosen=[];
+ for(const item of ranked){
+  const normalized=item.sentence.toLowerCase().slice(0,90);
+  if(chosen.some(x=>x.sentence.toLowerCase().slice(0,90)===normalized))continue;
+  chosen.push(item);if(chosen.length>=6)break;
+ }
+ const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\n   "+p.url+"\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
+ const summary=chosen.slice(0,3).map(x=>"• "+x.sentence).join("\n");
+ const details=chosen.slice(3,6).map(x=>"• "+x.sentence).join("\n");
+ return ["RESPUESTA SOBRE: "+topic,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras para elaborar un resumen fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Este resumen reúne fragmentos de las páginas abiertas. La fiabilidad indicada es una estimación inicial del tipo de dominio, no una verificación de cada afirmación. Si las fuentes discrepan, NEXUS debe investigarlo antes de presentar una conclusión."].join("\n");
+}
 async function runResearchJob(jobId){
  if(!pool)return;
  const claimed=await pool.query("UPDATE research_jobs SET status='processing' WHERE id=$1 AND status='pending' RETURNING id,topic",[jobId]);
@@ -117,15 +139,12 @@ async function runResearchJob(jobId){
   const pages=await Promise.all(results.slice(0,7).map(readWebPage));
   const usable=pages.filter(p=>p.text&&p.text.length>180);
   const failed=pages.filter(p=>!p.text);
-  const lines=["Investigación web: "+job.topic,"Buscador utilizado: "+search.engine+". Resultados encontrados: "+results.length+". Páginas abiertas: "+pages.length+". Páginas con texto útil: "+usable.length+".",""];
-  if(!usable.length){
-   lines.push("La búsqueda sí encontró "+results.length+" resultados, pero no fue posible extraer texto útil de las "+pages.length+" páginas abiertas.");
-   if(failed.length)lines.push("Motivos detectados: "+failed.slice(0,5).map(p=>p.title+": "+p.error).join(" | "));
-   lines.push("La investigación no se considera exitosa y no se guardó contenido web como conocimiento. Intenta otro término o una búsqueda más específica.");
+  let result;
+  if(usable.length){
+   result="Buscador: "+search.engine+" · "+results.length+" resultados encontrados · "+pages.length+" páginas abiertas · "+usable.length+" páginas con texto útil.\n\n"+summarizeResearch(job.topic,usable);
+  }else{
+   result="Investigación no completada: se encontraron "+results.length+" resultados y se abrieron "+pages.length+" páginas, pero ninguna ofreció texto útil.\n"+(failed.length?"Motivos: "+failed.slice(0,5).map(p=>p.title+": "+p.error).join(" | ")+"\n":"")+"No se guardó contenido web como conocimiento. Prueba con un tema más específico.";
   }
-  for(const p of usable)lines.push("FUENTE: "+p.title+"\nURL: "+p.url+"\nExtracto: "+p.text.slice(0,2600)+"\n");
-  if(usable.length)lines.push("Evaluación: NEXUS conserva estos resultados como información pendiente de corroboración. Contrasta las fuentes, sus fechas, autores y evidencias antes de tratar una afirmación como hecho.");
-  const result=lines.join("\n");
   for(const p of usable){
    const content=("Fuente consultada sobre "+job.topic+": "+p.title+". "+p.text).slice(0,3500);
    await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);
@@ -211,7 +230,7 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  if(result.needsResearch&&message.length>=8){
   try{
    const research=await researchQuestion(message);webSources=research.pages;
-   if(webSources.length)answer+="\n\nNueva comprobación web ("+webSources.length+" páginas con texto útil; "+research.found+" resultados encontrados mediante "+research.engine+"):\n"+webSources.map(p=>"- "+p.title+"\n"+p.text.slice(0,850)+"\nFuente: "+p.url+"\nConfianza inicial: "+sourceReliability({evidence:p.url}).label).join("\n\n")+"\n\nEstas fuentes amplían la comparación, pero no se marcan automáticamente como verdad.";
+   if(webSources.length)answer+="\n\n"+summarizeResearch(message,webSources)+"\n\nSe consultaron "+research.found+" resultados mediante "+research.engine+". La información nueva queda pendiente de corroboración.";
    else answer+="\n\nLa búsqueda web no produjo contenido utilizable. Resultados encontrados: "+research.found+"; páginas abiertas: "+research.opened+". "+(research.errors.slice(0,4).join(" | ")||"No se pudo extraer texto de las páginas.")+" No guardaré esta búsqueda vacía como conocimiento.";
   }catch(e){console.error("Chat research:",e.message);answer+="\n\nLa investigación web falló: "+e.message+". No guardaré esta búsqueda vacía como conocimiento."}
  }
