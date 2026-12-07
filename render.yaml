@@ -1,9 +1,3 @@
-databases:
-  - name: nexus-ai-db
-    databaseName: nexus_ai
-    user: nexus_ai_user
-    plan: basic-256mb
-
 services:
   - type: web
     name: nexus-ai
@@ -16,9 +10,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: nexus-ai-db
-          property: connectionString
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
       - key: AI_MODEL
@@ -34,9 +26,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: nexus-ai-db
-          property: connectionString
+        sync: false
       - key: OPENAI_API_KEY
         sync: false
       - key: AI_MODEL
