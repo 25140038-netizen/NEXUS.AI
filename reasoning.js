@@ -1,5 +1,5 @@
 const STOP = new Set(["el","la","los","las","un","una","unos","unas","de","del","que","es","son","y","o","a","en","por","para","con","se","su","sus","mi","tu","yo","como","qué","que","cual","cuál","quien","quién","donde","dónde","cuando","cuándo","porque","porqué","hay","tiene","tienen","ser","estar"]);
-function clean(value){return String(value||"").trim().replace(/\s+/g," ").replace(/[.!?¿¡]+$/g,"").toLocaleLowerCase("es")}
+function clean(value){return String(value||"").trim().replace(/^[¿¡]+/g,"").replace(/\s+/g," ").replace(/[.!?¿¡]+$/g,"").toLocaleLowerCase("es")}
 function singular(value){return value.split(" ").map(w=>w.length>5&&w.endsWith("es")?w.slice(0,-2):w.length>3&&w.endsWith("s")?w.slice(0,-1):w).join(" ")}
 function key(value){return singular(clean(value).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^\p{L}\p{N}\s_-]/gu,"").trim())}
 function parseStatement(input){
