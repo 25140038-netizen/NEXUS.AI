@@ -40,7 +40,7 @@ async function webSearch(topic){
  return results;
 }
 async function readWebPage(item){
- try{const r=await fetch(item.url,{headers:{"User-Agent":"Mozilla/5.0 (compatible; NEXUSResearch/1.0)","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"follow",signal:AbortSignal.timeout(12000)});if(!r.ok)return{...item,text:"",error:"HTTP "+r.status};const finalUrl=safeHttpUrl(r.url);if(!finalUrl)return{...item,text:"",error:"Redirección no permitida"};const type=r.headers.get("content-type")||"";if(!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type))return{...item,text:"",error:"Formato de página no compatible"};const body=await r.text();return{...item,url:finalUrl,text:htmlText(body).slice(0,9000)}}catch(e){return{...item,text:"",error:e.message}}
+ try{const r=await fetch(item.url,{headers:{"User-Agent":"Mozilla/5.0 (compatible; NEXUSResearch/1.0)","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(12000)});if(r.status>=300&&r.status<400)return{...item,text:"",error:"La página redirigió y se omitió por seguridad"};if(!r.ok)return{...item,text:"",error:"HTTP "+r.status};const finalUrl=safeHttpUrl(r.url);if(!finalUrl)return{...item,text:"",error:"Redirección no permitida"};const type=r.headers.get("content-type")||"";if(!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type))return{...item,text:"",error:"Formato de página no compatible"};const body=await r.text();return{...item,url:finalUrl,text:htmlText(body).slice(0,9000)}}catch(e){return{...item,text:"",error:e.message}}
 }
 async function runResearchJob(jobId){
  if(!pool)return;
