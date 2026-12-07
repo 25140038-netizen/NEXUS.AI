@@ -11,10 +11,6 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: AI_MODEL
-        value: gpt-4o-mini
 
   - type: worker
     name: nexus-ai-worker
@@ -27,7 +23,3 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: AI_MODEL
-        value: gpt-4o-mini
