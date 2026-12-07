@@ -74,9 +74,23 @@ function sourceReliability(item){
 }
 function rankLearnedKnowledge(message,items){
  const terms=tokenize(message);
- return items.filter(x=>["uploaded_file","web_research","user","chat_command","chat_statement","built_in_logic"].includes(x.source)||["hypothesis","claim_needs_evidence","verified","inferred"].includes(x.status))
- .map(x=>{const words=tokenize(x.content||"");const hits=terms.filter(t=>words.includes(t));const quality=sourceReliability(x);return{...x,score:terms.length?hits.length/terms.length:0,matched:hits.length,reliability:quality.score,reliabilityLabel:quality.label};})
- .filter(x=>x.matched>0&&x.score>=0.18).sort((a,b)=>(b.score*0.75+b.reliability*0.25)-(a.score*0.75+a.reliability*0.25)).slice(0,5);
+ return items
+ .filter(x=>["uploaded_file","web_research","user","chat_command","chat_statement","built_in_logic"].includes(x.source)||["hypothesis","claim_needs_evidence","verified","inferred"].includes(x.status))
+ .filter(x=>{
+  const content=String(x.content||"").trim();
+  if(content.length<100&&/^¿?\\s*(que|qué|quien|quién|como|cómo|cuando|cuándo|donde|dónde)\\b/i.test(content))return false;
+  return content.length>=35;
+ })
+ .map(x=>{
+  const words=tokenize(x.content||"");
+  const hits=terms.filter(t=>words.includes(t));
+  const quality=sourceReliability(x);
+  const sourceBoost=x.source==="web_research"?0.12:0;
+  return{...x,score:Math.min(1,(terms.length?hits.length/terms.length:0)+sourceBoost),matched:hits.length,reliability:quality.score,reliabilityLabel:quality.label};
+ })
+ .filter(x=>x.matched>0&&x.score>=0.22)
+ .sort((a,b)=>(b.score*0.75+b.reliability*0.25)-(a.score*0.75+a.reliability*0.25))
+ .slice(0,5);
 }
 function possibleDisagreement(rows){
  for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
@@ -100,7 +114,7 @@ function localReply(message,items){
  }
  if(answer)return{reply:answer,needsResearch:true};
  if(/^(hola|buenas|hey|buenos dias|buenas tardes)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Ahora puedo recuperar conocimientos provisionales, compararlos por relevancia y estimar la confiabilidad de sus fuentes."};
- if(/^(quien|que|como|por que|cuando|donde|cual|cuanto|cuanta|cuantos|cuantas)\\b/i.test(normalized))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
+ if(/^(quien|que|como|por que|cuando|donde|cual|cuanto|cuanta|cuantos|cuantas)\b/i.test(normalized))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
  return{reply:"He recibido tu mensaje. Puedo usar lo aprendido cuando sea relevante, evaluar de dónde viene y señalar lo que aún no está confirmado."};
 }
 async function researchQuestion(topic){
