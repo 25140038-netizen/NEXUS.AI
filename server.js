@@ -33,37 +33,50 @@ function decodeHtml(s){return String(s||"").replace(/&amp;/g,"&").replace(/&quot
 function htmlText(html){return decodeHtml(String(html||"").replace(/<(script|style|noscript|svg|nav|footer|header)[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi,"\n").replace(/<[^>]+>/g," ").replace(/\s+/g," ")).trim();}
 function safeHttpUrl(raw){try{const u=new URL(raw);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return null;const h=u.hostname.toLowerCase();if(h==="localhost"||h==="127.0.0.1"||h==="0.0.0.0"||h==="::1"||h.endsWith(".local")||/^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u.href}catch{return null}}
 async function webSearch(topic){
+ const query=String(topic||"").trim();
  const endpoints=[
-  {name:"DuckDuckGo HTML",url:"https://html.duckduckgo.com/html/?q="+encodeURIComponent(topic)},
-  {name:"DuckDuckGo Lite",url:"https://lite.duckduckgo.com/lite/?q="+encodeURIComponent(topic)}
+  {name:"Bing RSS",url:"https://www.bing.com/search?format=rss&q="+encodeURIComponent(query)},
+  {name:"DuckDuckGo HTML",url:"https://html.duckduckgo.com/html/?q="+encodeURIComponent(query)},
+  {name:"DuckDuckGo Lite",url:"https://lite.duckduckgo.com/lite/?q="+encodeURIComponent(query)}
  ];
  const failures=[];
  for(const endpoint of endpoints){
   try{
-   const response=await fetch(endpoint.url,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml"},signal:AbortSignal.timeout(18000)});
+   const response=await fetch(endpoint.url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"application/rss+xml,application/xml,text/xml,text/html;q=0.9,*/*;q=0.8"},signal:AbortSignal.timeout(18000)});
    if(!response.ok){failures.push(endpoint.name+": HTTP "+response.status);continue}
-   const html=await response.text(),results=[];
-   const anchors=html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi)||[];
-   for(const anchor of anchors){
-    const classMatch=anchor.match(/\bclass\s*=\s*["']([^"']*)["']/i);
-    if(!classMatch||!/(result__a|result-link)/i.test(classMatch[1]))continue;
-    const hrefMatch=anchor.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    if(!hrefMatch)continue;
-    let href=decodeHtml(hrefMatch[1]),title=htmlText(anchor.replace(/<a\b[^>]*>/i,"").replace(/<\/a>/i,""));
-    try{
-     const parsed=new URL(href);
-     if(parsed.hostname.toLowerCase().includes("duckduckgo.com")&&parsed.searchParams.has("uddg"))href=parsed.searchParams.get("uddg");
-    }catch{}
-    try{href=decodeURIComponent(href)}catch{}
-    const url=safeHttpUrl(href);
-    if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title});
-    if(results.length>=10)break;
+   const body=await response.text(),results=[];
+   if(endpoint.name==="Bing RSS"){
+    const items=body.match(/<item\b[\s\S]*?<\/item>/gi)||[];
+    for(const item of items){
+     const titleMatch=item.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i);
+     const linkMatch=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);
+     if(!titleMatch||!linkMatch)continue;
+     const title=htmlText(titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1"));
+     const raw=decodeHtml(linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim());
+     const url=safeHttpUrl(raw);
+     if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title});
+     if(results.length>=10)break;
+    }
+   }else{
+    const anchors=body.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi)||[];
+    for(const anchor of anchors){
+     const classMatch=anchor.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+     if(!classMatch||!/(result__a|result-link)/i.test(classMatch[1]))continue;
+     const hrefMatch=anchor.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+     if(!hrefMatch)continue;
+     let href=decodeHtml(hrefMatch[1]),title=htmlText(anchor.replace(/<a\b[^>]*>/i,"").replace(/<\/a>/i,""));
+     try{const parsed=new URL(href);if(parsed.hostname.toLowerCase().includes("duckduckgo.com")&&parsed.searchParams.has("uddg"))href=parsed.searchParams.get("uddg")}catch{}
+     try{href=decodeURIComponent(href)}catch{}
+     const url=safeHttpUrl(href);
+     if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title});
+     if(results.length>=10)break;
+    }
    }
    if(results.length)return{results,engine:endpoint.name};
-   failures.push(endpoint.name+": no devolvió enlaces reconocibles");
+   failures.push(endpoint.name+": respondió, pero no devolvió enlaces reconocibles");
   }catch(e){failures.push(endpoint.name+": "+e.message)}
  }
- throw new Error("No se encontraron resultados en los buscadores. "+failures.join(" | "));
+ throw new Error("Ningún buscador devolvió resultados utilizables. "+failures.join(" | "));
 }
 async function fetchPageSafely(startUrl){
  let current=safeHttpUrl(startUrl);
