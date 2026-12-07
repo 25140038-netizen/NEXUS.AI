@@ -65,9 +65,9 @@ async function runResearchJob(jobId){
 
 function sourceReliability(item){
  const raw=String(item.evidence||"")+" "+String(item.source||"");
- let host="";try{host=new URL(String(item.evidence||"")).hostname.toLowerCase().replace(/^www\\./,"")}catch{}
- if(/\\.(gov|gob|edu|ac)\\./.test(host)||/\\.(gov|gob|edu)$/.test(host))return{score:0.9,label:"alta por tipo de fuente institucional"};
- if(/doi\\.org|pubmed|ncbi\\.nlm\\.nih\\.gov|nature\\.com|science\\.org|sciencedirect\\.com|springer\\.com/.test(host))return{score:0.88,label:"alta por publicación científica o académica"};
+ let host="";try{host=new URL(String(item.evidence||"")).hostname.toLowerCase().replace(/^www\./,"")}catch{}
+ if(/\.(gov|gob|edu|ac)\./.test(host)||/\.(gov|gob|edu)$/.test(host))return{score:0.9,label:"alta por tipo de fuente institucional"};
+ if(/doi\.org|pubmed|ncbi\.nlm\.nih\.gov|nature\.com|science\.org|sciencedirect\.com|springer\.com/.test(host))return{score:0.88,label:"alta por publicación científica o académica"};
  if(host)return{score:0.62,label:"media: fuente web que requiere contraste"};
  if(/uploaded_file|user|chat_command/.test(raw))return{score:0.45,label:"información aportada o documento sin verificación independiente"};
  return{score:0.5,label:"limitada: origen no identificado"};
@@ -82,8 +82,8 @@ function possibleDisagreement(rows){
  for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
   const a=new Set(tokenize(rows[i].content||"")),b=new Set(tokenize(rows[j].content||""));
   const common=[...a].filter(t=>b.has(t));
-  const negA=/\\b(no|nunca|jamás|falso|incorrecto|imposible)\\b/i.test(rows[i].content||"");
-  const negB=/\\b(no|nunca|jamás|falso|incorrecto|imposible)\\b/i.test(rows[j].content||"");
+  const negA=/\b(no|nunca|jamás|falso|incorrecto|imposible)\b/i.test(rows[i].content||"");
+  const negB=/\b(no|nunca|jamás|falso|incorrecto|imposible)\b/i.test(rows[j].content||"");
   if(common.length>=3&&negA!==negB)return true;
  }
  return false;
@@ -95,11 +95,11 @@ function localReply(message,items){
  const answer=answerFromKnowledge(message,items);
  if(matches.length){
   const disagreement=possibleDisagreement(matches);
-  return{reply:"Esto es lo que encontré en TODO lo aprendido que parece relacionado. No descarto una fuente solo por estar pendiente de comprobación:\n\n"+matches.map(x=>"- "+x.content.slice(0,950)+"\\nConfianza inicial: "+x.reliabilityLabel+" ("+Math.round(x.reliability*100)+"%). Estado: "+x.status+". "+(x.evidence?"Origen: "+x.evidence:"Origen no registrado")).join("\n\n")+"\n\n"+(disagreement?"Detecté una posible contradicción entre fragmentos del mismo tema. Necesito contrastarla con nuevas fuentes antes de elegir.":"Separé los fragmentos por relevancia. Si hablan de temas distintos, no los comparo como si se contradijeran.")+(answer?"\n\nDeducción lógica adicional:\n"+answer:""),needsResearch:disagreement||matches.every(x=>x.reliability<0.7)};
+  return{reply:"Esto es lo que encontré en TODO lo aprendido que parece relacionado. No descarto una fuente solo por estar pendiente de comprobación:\n\n"+matches.map(x=>"- "+x.content.slice(0,950)+"\nConfianza inicial: "+x.reliabilityLabel+" ("+Math.round(x.reliability*100)+"%). Estado: "+x.status+". "+(x.evidence?"Origen: "+x.evidence:"Origen no registrado")).join("\n\n")+"\n\n"+(disagreement?"Detecté una posible contradicción entre fragmentos del mismo tema. Necesito contrastarla con nuevas fuentes antes de elegir.":"Separé los fragmentos por relevancia. Si hablan de temas distintos, no los comparo como si se contradijeran.")+(answer?"\n\nDeducción lógica adicional:\n"+answer:""),needsResearch:disagreement||matches.every(x=>x.reliability<0.7)};
  }
  if(answer)return{reply:answer,needsResearch:true};
- if(/^(hola|buenas|hey|buenos dias|buenas tardes)\\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Ahora puedo recuperar conocimientos provisionales, compararlos por relevancia y estimar la confiabilidad de sus fuentes."};
- if(/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\\b/i.test(message.toLocaleLowerCase("es")))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
+ if(/^(hola|buenas|hey|buenos dias|buenas tardes)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Ahora puedo recuperar conocimientos provisionales, compararlos por relevancia y estimar la confiabilidad de sus fuentes."};
+ if(/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
  return{reply:"He recibido tu mensaje. Puedo usar lo aprendido cuando sea relevante, evaluar de dónde viene y señalar lo que aún no está confirmado."};
 }
 async function researchQuestion(topic){
