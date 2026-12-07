@@ -89,7 +89,7 @@ function possibleDisagreement(rows){
  return false;
 }
 function localReply(message,items){
- const normalized=String(message||'').toLocaleLowerCase('es').replace(/^[¿¡\\s]+/,'').trim();
+ const normalized=String(message||'').toLocaleLowerCase('es').replace(/^[¿¡\s]+/,'').trim();
  const intent=classify(message),parsed=parseStatement(message);
  if(parsed)return{learn:message,reply:"Guardaré esa afirmación como conocimiento provisional. Podré utilizarla cuando sea relevante, indicando que aún no está verificada."};
  const matches=rankLearnedKnowledge(message,items);
