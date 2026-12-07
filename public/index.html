@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071426">
+  <title>NEXUS.AI</title>
+  <style>
+    :root{color-scheme:dark;--bg:#071426;--panel:#0d2038;--panel2:#102944;--line:#1d3d5d;--blue:#39a9ff;--cyan:#56e0e8;--text:#edf6ff;--muted:#91a9c1}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 70% -10%,#123b62 0,transparent 42%),var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,Segoe UI,sans-serif;min-height:100vh}
+    header{height:72px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 5%;background:#071426dd;position:sticky;top:0;backdrop-filter:blur(14px);z-index:2}
+    .brand{font-size:22px;font-weight:850;letter-spacing:2px}.brand span{color:var(--cyan)}.status{color:var(--muted);font-size:12px}
+    .layout{max-width:1200px;margin:30px auto;padding:0 20px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px}
+    aside,.panel{background:linear-gradient(145deg,#102944,#0b1d33);border:1px solid var(--line);border-radius:18px}
+    aside{padding:14px;height:max-content}.nav{display:flex;flex-direction:column;gap:8px}.nav button{background:transparent;color:var(--muted);border:0;text-align:left;padding:12px;border-radius:10px;cursor:pointer;font:inherit}.nav button.active,.nav button:hover{background:#183b5c;color:white}
+    main{min-width:0}.hero{padding:26px 28px;margin-bottom:18px}.eyebrow{color:var(--cyan);font-size:11px;font-weight:800;letter-spacing:2px}.hero h1{font-size:clamp(27px,4vw,42px);margin:7px 0}.hero p{color:var(--muted);margin:0}
+    .panel{padding:20px;margin-bottom:18px}.panel h2{margin:0 0 14px;font-size:18px}.chatlog{height:350px;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:5px 2px 16px}.bubble{padding:12px 15px;border-radius:14px;max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere}.bot{background:#153452;border:1px solid #245174;align-self:flex-start}.user{background:#145a86;align-self:flex-end}
+    .composer{display:flex;gap:10px}.composer input,.field{width:100%;background:#071a2e;border:1px solid var(--line);border-radius:11px;padding:13px;color:var(--text);font:inherit;min-width:0}.primary{border:0;border-radius:11px;padding:0 19px;background:linear-gradient(110deg,#1687db,#24c2d0);color:#031426;font-weight:800;cursor:pointer}.primary:disabled{opacity:.5;cursor:wait}
+    .muted{color:var(--muted);font-size:13px}.hidden{display:none!important}.item{padding:13px;border:1px solid var(--line);border-radius:12px;margin:9px 0;background:#0a1b30}.tag{color:var(--cyan);font-size:11px;text-transform:uppercase;letter-spacing:1px}.empty{color:var(--muted);padding:24px;text-align:center}
+    @media(max-width:720px){header{padding:0 17px}.layout{grid-template-columns:1fr;margin:15px auto;padding:0 12px}aside{padding:8px}.nav{flex-direction:row;overflow:auto}.nav button{white-space:nowrap;padding:9px}.hero{padding:20px}.panel{padding:15px}.chatlog{height:48vh}.composer{flex-direction:column}.primary{padding:13px}}
+  </style>
+</head>
+<body>
+<header><div class="brand">NEXUS<span>.</span>AI</div><div class="status" id="connection">Comprobando sistema...</div></header>
+<div class="layout">
+  <aside><nav class="nav">
+    <button class="active" data-page="chat">◈ Chat</button>
+    <button data-page="brain">⌘ Cerebro</button>
+    <button data-page="research">⌕ Investigaciones</button>
+    <button data-page="about">ⓘ Sistema</button>
+  </nav></aside>
+  <main>
+    <section class="hero panel"><div class="eyebrow">SISTEMA DE INTELIGENCIA PERSONAL</div><h1>Conocimiento en expansión.</h1><p>Una memoria que crece, organizada alrededor de tus ideas.</p></section>
+    <section id="page-chat" class="page panel">
+      <h2>Conversación</h2>
+      <div class="chatlog" id="chatlog"><div class="bubble bot">Hola. Soy NEXUS.AI. Cuando conectes un modelo de IA podré conversar contigo y guardar el contexto en la memoria del proyecto.</div></div>
+      <form class="composer" id="chatform"><input id="message" autocomplete="off" placeholder="Escribe un mensaje..." maxlength="8000" required><button class="primary" id="send">Enviar</button></form>
+      <p class="muted">Las conversaciones se guardan en la memoria si PostgreSQL está conectado.</p>
+    </section>
+    <section id="page-brain" class="page panel hidden"><h2>Memoria del cerebro</h2><p class="muted">Recuerdos y conocimiento almacenados por NEXUS.</p><div id="memories" class="empty">Cargando memoria...</div></section>
+    <section id="page-research" class="page panel hidden"><h2>Centro de investigación</h2><p class="muted">Añade temas a la cola. El trabajador los procesa cuando está activo.</p><form id="researchform" class="composer"><input id="topic" class="field" maxlength="500" placeholder="¿Qué tema quieres investigar?" required><button class="primary">Añadir tema</button></form><div id="jobs" class="empty">Cargando investigaciones...</div></section>
+    <section id="page-about" class="page panel hidden"><h2>Estado del sistema</h2><div id="health" class="item">Consultando servicios...</div><p class="muted">NEXUS usa un modelo conectado y una base de datos persistente. El trabajador procesa tareas en cola; no modifica por sí mismo los parámetros internos del modelo.</p></section>
+  </main>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+document.querySelectorAll("[data-page]").forEach(button=>button.addEventListener("click",()=>{
+  document.querySelectorAll("[data-page]").forEach(x=>x.classList.toggle("active",x===button));
+  document.querySelectorAll(".page").forEach(x=>x.classList.toggle("hidden",x.id!=="page-"+button.dataset.page));
+  if(button.dataset.page==="brain") loadMemories();
+  if(button.dataset.page==="research") loadJobs();
+  if(button.dataset.page==="about") loadHealth();
+}));
+function bubble(text,kind){const el=document.createElement("div");el.className="bubble "+kind;el.textContent=text;$("chatlog").appendChild(el);$("chatlog").scrollTop=$("chatlog").scrollHeight;return el}
+$("chatform").addEventListener("submit",async e=>{
+  e.preventDefault();const message=$("message").value.trim();if(!message)return;
+  $("message").value="";bubble(message,"user");const pending=bubble("NEXUS está pensando...","bot");$("send").disabled=true;
+  try{const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message})});const data=await r.json();pending.textContent=data.answer||data.error||"No hubo respuesta.";if(data.memorySaved) $("connection").textContent="Sistema activo · memoria conectada";}
+  catch{pending.textContent="No se pudo conectar con el servidor."}
+  $("send").disabled=false;
+});
+async function loadMemories(){const box=$("memories");try{const r=await fetch("/api/memories");const d=await r.json();box.innerHTML="";if(!d.items?.length){box.textContent="Todavía no hay recuerdos guardados.";return}d.items.forEach(m=>{const el=document.createElement("article");el.className="item";const tag=document.createElement("div");tag.className="tag";tag.textContent=m.source+" · "+new Date(m.created_at).toLocaleString();const p=document.createElement("p");p.textContent=m.content;el.append(tag,p);box.append(el)})}catch{box.textContent="No se pudo cargar la memoria."}}
+$("researchform").addEventListener("submit",async e=>{e.preventDefault();const topic=$("topic").value.trim();if(!topic)return;try{const r=await fetch("/api/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({topic})});const d=await r.json();if(!r.ok)throw Error(d.error);$("topic").value="";loadJobs()}catch(err){alert(err.message||"No se pudo añadir el tema.")}});
+async function loadJobs(){const box=$("jobs");try{const r=await fetch("/api/research");const d=await r.json();box.innerHTML="";if(!d.items?.length){box.textContent="No hay investigaciones todavía.";return}d.items.forEach(j=>{const el=document.createElement("article");el.className="item";const tag=document.createElement("div");tag.className="tag";tag.textContent=j.status;const p=document.createElement("p");p.textContent=j.topic;el.append(tag,p);if(j.result){const result=document.createElement("p");result.className="muted";result.textContent=j.result;el.append(result)}box.append(el)})}catch{box.textContent="No se pudo cargar la cola."}}
+async function loadHealth(){try{const r=await fetch("/api/health");const d=await r.json();$("health").textContent="Servidor: activo · Base de datos: "+d.database+" · Modelo configurado: "+(d.aiConfigured?"sí":"no");$("connection").textContent="Servidor conectado"}catch{$("health").textContent="No se pudo conectar";$("connection").textContent="Servidor sin conexión"}}
+loadHealth();
+</script>
+</body>
+</html>
