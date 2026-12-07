@@ -63,18 +63,49 @@ async function runResearchJob(jobId){
  }catch(e){console.error("Web research:",e.message);await pool.query("UPDATE research_jobs SET status='failed',result=$2,finished_at=NOW() WHERE id=$1",[job.id,"No se pudo completar la investigación web: "+e.message]);}
 }
 
+function sourceReliability(item){
+ const raw=String(item.evidence||"")+" "+String(item.source||"");
+ let host="";try{host=new URL(String(item.evidence||"")).hostname.toLowerCase().replace(/^www\\./,"")}catch{}
+ if(/\\.(gov|gob|edu|ac)\\./.test(host)||/\\.(gov|gob|edu)$/.test(host))return{score:0.9,label:"alta por tipo de fuente institucional"};
+ if(/doi\\.org|pubmed|ncbi\\.nlm\\.nih\\.gov|nature\\.com|science\\.org|sciencedirect\\.com|springer\\.com/.test(host))return{score:0.88,label:"alta por publicación científica o académica"};
+ if(host)return{score:0.62,label:"media: fuente web que requiere contraste"};
+ if(/uploaded_file|user|chat_command/.test(raw))return{score:0.45,label:"información aportada o documento sin verificación independiente"};
+ return{score:0.5,label:"limitada: origen no identificado"};
+}
+function rankLearnedKnowledge(message,items){
+ const terms=tokenize(message);
+ return items.filter(x=>["uploaded_file","web_research","user","chat_command","chat_statement","built_in_logic"].includes(x.source)||["hypothesis","claim_needs_evidence","verified","inferred"].includes(x.status))
+ .map(x=>{const words=tokenize(x.content||"");const hits=terms.filter(t=>words.includes(t));const quality=sourceReliability(x);return{...x,score:terms.length?hits.length/terms.length:0,matched:hits.length,reliability:quality.score,reliabilityLabel:quality.label};})
+ .filter(x=>x.matched>0&&x.score>=0.18).sort((a,b)=>(b.score*0.75+b.reliability*0.25)-(a.score*0.75+a.reliability*0.25)).slice(0,5);
+}
+function possibleDisagreement(rows){
+ for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
+  const a=new Set(tokenize(rows[i].content||"")),b=new Set(tokenize(rows[j].content||""));
+  const common=[...a].filter(t=>b.has(t));
+  const negA=/\\b(no|nunca|jamás|falso|incorrecto|imposible)\\b/i.test(rows[i].content||"");
+  const negB=/\\b(no|nunca|jamás|falso|incorrecto|imposible)\\b/i.test(rows[j].content||"");
+  if(common.length>=3&&negA!==negB)return true;
+ }
+ return false;
+}
 function localReply(message,items){
  const intent=classify(message),parsed=parseStatement(message);
- if(parsed)return{learn:message,reply:"Guardaré esa afirmación como hipótesis, porque todavía no tengo evidencia independiente que la compruebe."};
- const terms=tokenize(message);
- const documentMatches=items.filter(x=>["uploaded_file","web_research"].includes(x.source)).map(x=>{
-  const hay=tokenize(x.content||"");const score=terms.reduce((n,t)=>n+(hay.includes(t)?1:0),0);return{...x,score};
- }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,3);
- if(documentMatches.length)return{reply:"Encontré información relacionada en lo que me enseñaste o investigué:\n\n"+documentMatches.map(x=>"- "+x.content.slice(0,1100)+(x.evidence?"\nFuente: "+x.evidence:"")).join("\n\n")+"\n\nEstos fragmentos son referencias de mi memoria, no una verificación automática de que todo sea correcto."};
- const answer=answerFromKnowledge(message,items);if(answer)return{reply:answer};
- if(/^(hola|buenas|hey|buenos dias|buenas tardes)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Mi motor de razonamiento local está activo. Enséñame con «Aprende que ...» y guardaré afirmaciones nuevas como hipótesis hasta que haya evidencia suficiente."};
- if(/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Todavía no tengo información suficiente en mi memoria para responder con confianza. Puedes enseñarme datos y reglas. No voy a inventar una respuesta ni fingir que la verifiqué."};
- return{reply:"He recibido tu mensaje. Puedo guardar conocimientos y aplicar deducciones lógicas sencillas. Por ejemplo: «Aprende que Akira es una perrita». Mi razonamiento actual es limitado y no equivale todavía a la comprensión general de un modelo grande."};
+ if(parsed)return{learn:message,reply:"Guardaré esa afirmación como conocimiento provisional. Podré utilizarla cuando sea relevante, indicando que aún no está verificada."};
+ const matches=rankLearnedKnowledge(message,items);
+ const answer=answerFromKnowledge(message,items);
+ if(matches.length){
+  const disagreement=possibleDisagreement(matches);
+  return{reply:"Esto es lo que encontré en TODO lo aprendido que parece relacionado. No descarto una fuente solo por estar pendiente de comprobación:\n\n"+matches.map(x=>"- "+x.content.slice(0,950)+"\\nConfianza inicial: "+x.reliabilityLabel+" ("+Math.round(x.reliability*100)+"%). Estado: "+x.status+". "+(x.evidence?"Origen: "+x.evidence:"Origen no registrado")).join("\n\n")+"\n\n"+(disagreement?"Detecté una posible contradicción entre fragmentos del mismo tema. Necesito contrastarla con nuevas fuentes antes de elegir.":"Separé los fragmentos por relevancia. Si hablan de temas distintos, no los comparo como si se contradijeran.")+(answer?"\n\nDeducción lógica adicional:\n"+answer:""),needsResearch:disagreement||matches.every(x=>x.reliability<0.7)};
+ }
+ if(answer)return{reply:answer,needsResearch:true};
+ if(/^(hola|buenas|hey|buenos dias|buenas tardes)\\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Ahora puedo recuperar conocimientos provisionales, compararlos por relevancia y estimar la confiabilidad de sus fuentes."};
+ if(/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\\b/i.test(message.toLocaleLowerCase("es")))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
+ return{reply:"He recibido tu mensaje. Puedo usar lo aprendido cuando sea relevante, evaluar de dónde viene y señalar lo que aún no está confirmado."};
+}
+async function researchQuestion(topic){
+ const results=await webSearch(topic),pages=await Promise.all(results.slice(0,5).map(readWebPage)),usable=pages.filter(p=>p.text&&p.text.length>180);
+ if(pool)for(const p of usable){const content=("Consulta adicional sobre "+topic+": "+p.title+". "+p.text).slice(0,3500);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);}
+ return usable;
 }
 app.get("/api/health",async(_req,res)=>{let database="not_configured",memoryCount=0;if(pool)try{await pool.query("SELECT 1");database="connected";const c=await pool.query("SELECT COUNT(*)::int AS total FROM knowledge_items");memoryCount=c.rows[0].total}catch{database="unavailable"}res.json({ok:true,app:"NEXUS.AI",database,aiConfigured:false,reasoningEngine:"local_rules_v1",memoryCount})});
 app.get("/api/memories",async(_req,res)=>{if(!pool)return res.json({items:[],knowledge:[],storage:"database_not_configured"});try{const [m,k]=await Promise.all([pool.query("SELECT id,content,source,knowledge_type,epistemic_status,evidence,created_at FROM memories ORDER BY created_at DESC LIMIT 100"),pool.query("SELECT id,content,kind,status,source,evidence,created_at FROM knowledge_items ORDER BY created_at DESC LIMIT 100")]);res.json({items:m.rows,knowledge:k.rows,storage:"neon_postgres"})}catch(e){console.error("Memory read:",e.message);res.status(503).json({error:"No se pudo consultar la memoria."})}});
@@ -85,8 +116,13 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  if(intent.type==="hypothesis"||intent.type==="claim_needs_evidence"){const item=await saveLearning(message,"chat_claim");await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','claim','claim_needs_evidence')",[message]);return res.json({answer:"He registrado tu afirmación como algo que necesita comprobación. Todavía no puedo confirmarla ni descartarla sin evidencia independiente.",memorySaved:true,knowledgeStatus:"claim_needs_evidence",knowledgeId:item.id})}
  const items=await getKnowledge(),result=localReply(message,items);
  if(result.learn){const item=await saveLearning(result.learn,"chat_statement");await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','learning','hypothesis')",[result.learn]);return res.json({answer:result.reply,memorySaved:true,knowledgeStatus:"hypothesis",knowledgeId:item.id})}
+ let answer=result.reply,webSources=[];
+ if(result.needsResearch&&/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\\b/i.test(message.toLocaleLowerCase("es"))){
+  try{webSources=await researchQuestion(message);if(webSources.length)answer+="\\n\\nNueva comprobación web ("+webSources.length+" páginas consultadas):\\n"+webSources.map(p=>"- "+p.title+"\\n"+p.text.slice(0,850)+"\\nFuente: "+p.url+"\\nConfianza inicial: "+sourceReliability({evidence:p.url}).label).join("\n\n")+"\\n\\nEstas fuentes nuevas amplían la comparación, pero no se marcan automáticamente como verdad. Si las fuentes discrepan, te mostraré la diferencia en lugar de inventar un ganador.";}
+  catch(e){console.error("Chat research:",e.message);answer+="\\n\\nIntenté ampliar la búsqueda web, pero el buscador no respondió. Mantengo la información como provisional."}
+ }
  await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','conversation','unclassified')",[message]);
- res.json({answer:result.reply,memorySaved:true,reasoning:"local_rules_v1"});
+ res.json({answer,memorySaved:true,reasoning:"local_rules_v2",webSources: webSources.map(p=>({title:p.title,url:p.url}))});
  }catch(e){console.error("Chat:",e.message);res.status(500).json({error:"Error al consultar Neon o el motor de razonamiento."})}});
 
 app.post("/api/upload",upload.array("files",5),async(req,res)=>{
