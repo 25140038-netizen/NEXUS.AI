@@ -117,9 +117,9 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  const items=await getKnowledge(),result=localReply(message,items);
  if(result.learn){const item=await saveLearning(result.learn,"chat_statement");await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','learning','hypothesis')",[result.learn]);return res.json({answer:result.reply,memorySaved:true,knowledgeStatus:"hypothesis",knowledgeId:item.id})}
  let answer=result.reply,webSources=[];
- if(result.needsResearch&&/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\\b/i.test(message.toLocaleLowerCase("es"))){
-  try{webSources=await researchQuestion(message);if(webSources.length)answer+="\\n\\nNueva comprobación web ("+webSources.length+" páginas consultadas):\\n"+webSources.map(p=>"- "+p.title+"\\n"+p.text.slice(0,850)+"\\nFuente: "+p.url+"\\nConfianza inicial: "+sourceReliability({evidence:p.url}).label).join("\n\n")+"\\n\\nEstas fuentes nuevas amplían la comparación, pero no se marcan automáticamente como verdad. Si las fuentes discrepan, te mostraré la diferencia en lugar de inventar un ganador.";}
-  catch(e){console.error("Chat research:",e.message);answer+="\\n\\nIntenté ampliar la búsqueda web, pero el buscador no respondió. Mantengo la información como provisional."}
+ if(result.needsResearch&&message.length>=8{
+  try{webSources=await researchQuestion(message);if(webSources.length)answer+="\n\nNueva comprobación web ("+webSources.length+" páginas consultadas):\n"+webSources.map(p=>"- "+p.title+"\n"+p.text.slice(0,850)+"\nFuente: "+p.url+"\nConfianza inicial: "+sourceReliability({evidence:p.url}).label).join("\n\n")+"\n\nEstas fuentes nuevas amplían la comparación, pero no se marcan automáticamente como verdad. Si las fuentes discrepan, te mostraré la diferencia en lugar de inventar un ganador.";}
+  catch(e){console.error("Chat research:",e.message);answer+="\n\nIntenté ampliar la búsqueda web, pero el buscador no respondió. Mantengo la información como provisional."}
  }
  await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','conversation','unclassified')",[message]);
  res.json({answer,memorySaved:true,reasoning:"local_rules_v2",webSources: webSources.map(p=>({title:p.title,url:p.url}))});
