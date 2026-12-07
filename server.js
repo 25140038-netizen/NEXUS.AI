@@ -33,15 +33,66 @@ function decodeHtml(s){return String(s||"").replace(/&amp;/g,"&").replace(/&quot
 function htmlText(html){return decodeHtml(String(html||"").replace(/<(script|style|noscript|svg|nav|footer|header)[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi,"\n").replace(/<[^>]+>/g," ").replace(/\s+/g," ")).trim();}
 function safeHttpUrl(raw){try{const u=new URL(raw);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return null;const h=u.hostname.toLowerCase();if(h==="localhost"||h==="127.0.0.1"||h==="0.0.0.0"||h==="::1"||h.endsWith(".local")||/^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u.href}catch{return null}}
 async function webSearch(topic){
- const endpoint="https://html.duckduckgo.com/html/?q="+encodeURIComponent(topic);
- const response=await fetch(endpoint,{headers:{"User-Agent":"Mozilla/5.0 (compatible; NEXUSResearch/1.0)","Accept":"text/html"},signal:AbortSignal.timeout(15000)});
- if(!response.ok)throw new Error("El buscador web respondió con HTTP "+response.status);
- const html=await response.text(),results=[],re=/<a[^>]+class=["'][^"']*result__a[^"']*["'][^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;let m;
- while((m=re.exec(html))&&results.length<8){let href=decodeHtml(m[1]);try{const parsed=new URL(href);if(parsed.hostname.includes("duckduckgo.com")&&parsed.searchParams.has("uddg"))href=decodeURIComponent(parsed.searchParams.get("uddg"))}catch{}const url=safeHttpUrl(href);const title=htmlText(m[2]);if(url&&title&&!results.some(x=>x.url===url))results.push({url,title})}
- return results;
+ const endpoints=[
+  {name:"DuckDuckGo HTML",url:"https://html.duckduckgo.com/html/?q="+encodeURIComponent(topic)},
+  {name:"DuckDuckGo Lite",url:"https://lite.duckduckgo.com/lite/?q="+encodeURIComponent(topic)}
+ ];
+ const failures=[];
+ for(const endpoint of endpoints){
+  try{
+   const response=await fetch(endpoint.url,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml"},signal:AbortSignal.timeout(18000)});
+   if(!response.ok){failures.push(endpoint.name+": HTTP "+response.status);continue}
+   const html=await response.text(),results=[];
+   const anchors=html.match(/<a\b[^>]*>[\s\S]*?<\/a>/gi)||[];
+   for(const anchor of anchors){
+    const classMatch=anchor.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+    if(!classMatch||!/(result__a|result-link)/i.test(classMatch[1]))continue;
+    const hrefMatch=anchor.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if(!hrefMatch)continue;
+    let href=decodeHtml(hrefMatch[1]),title=htmlText(anchor.replace(/<a\b[^>]*>/i,"").replace(/<\/a>/i,""));
+    try{
+     const parsed=new URL(href);
+     if(parsed.hostname.toLowerCase().includes("duckduckgo.com")&&parsed.searchParams.has("uddg"))href=parsed.searchParams.get("uddg");
+    }catch{}
+    try{href=decodeURIComponent(href)}catch{}
+    const url=safeHttpUrl(href);
+    if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title});
+    if(results.length>=10)break;
+   }
+   if(results.length)return{results,engine:endpoint.name};
+   failures.push(endpoint.name+": no devolvió enlaces reconocibles");
+  }catch(e){failures.push(endpoint.name+": "+e.message)}
+ }
+ throw new Error("No se encontraron resultados en los buscadores. "+failures.join(" | "));
+}
+async function fetchPageSafely(startUrl){
+ let current=safeHttpUrl(startUrl);
+ if(!current)throw new Error("URL no permitida");
+ for(let hop=0;hop<=5;hop++){
+  const response=await fetch(current,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(15000)});
+  if(response.status>=300&&response.status<400){
+   const location=response.headers.get("location");
+   if(!location)throw new Error("Redirección sin destino");
+   if(hop===5)throw new Error("Demasiadas redirecciones");
+   const next=safeHttpUrl(new URL(location,current).href);
+   if(!next)throw new Error("La redirección apunta a una dirección no permitida");
+   current=next;
+   continue;
+  }
+  if(!response.ok)throw new Error("HTTP "+response.status);
+  const type=response.headers.get("content-type")||"";
+  if(!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type))throw new Error("Formato no compatible: "+(type||"desconocido"));
+  return{response,url:current};
+ }
+ throw new Error("No se pudo resolver la página");
 }
 async function readWebPage(item){
- try{const r=await fetch(item.url,{headers:{"User-Agent":"Mozilla/5.0 (compatible; NEXUSResearch/1.0)","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(12000)});if(r.status>=300&&r.status<400)return{...item,text:"",error:"La página redirigió y se omitió por seguridad"};if(!r.ok)return{...item,text:"",error:"HTTP "+r.status};const finalUrl=safeHttpUrl(r.url);if(!finalUrl)return{...item,text:"",error:"Redirección no permitida"};const type=r.headers.get("content-type")||"";if(!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type))return{...item,text:"",error:"Formato de página no compatible"};const body=await r.text();return{...item,url:finalUrl,text:htmlText(body).slice(0,9000)}}catch(e){return{...item,text:"",error:e.message}}
+ try{
+  const {response,url}=await fetchPageSafely(item.url);
+  const body=await response.text(),text=htmlText(body).slice(0,12000);
+  if(text.length<180)return{...item,url,text:"",error:"La página no contiene suficiente texto legible"};
+  return{...item,url,text};
+ }catch(e){return{...item,text:"",error:e.message}}
 }
 async function runResearchJob(jobId){
  if(!pool)return;
@@ -49,18 +100,30 @@ async function runResearchJob(jobId){
  if(!claimed.rowCount)return;
  const job=claimed.rows[0];
  try{
-  const results=await webSearch(job.topic);
-  const pages=await Promise.all(results.slice(0,5).map(readWebPage));
+  const search=await webSearch(job.topic),results=search.results;
+  const pages=await Promise.all(results.slice(0,7).map(readWebPage));
   const usable=pages.filter(p=>p.text&&p.text.length>180);
-  const lines=["Investigación web: "+job.topic,"Consulté un buscador web y abrí "+usable.length+" páginas. Las fuentes son pistas documentales, no garantía automática de verdad.",""];
-  if(!usable.length)lines.push("No pude extraer texto suficiente de las páginas encontradas. Intenta reformular el tema.");
-  for(const p of usable){lines.push("FUENTE: "+p.title,"\nURL: "+p.url,"\nExtracto: "+p.text.slice(0,2600),"\n");}
-  lines.push("Evaluación: NEXUS conserva estos resultados como información pendiente de corroboración. Contrasta las fuentes, sus fechas, autores y evidencias antes de tratar una afirmación como hecho.");
+  const failed=pages.filter(p=>!p.text);
+  const lines=["Investigación web: "+job.topic,"Buscador utilizado: "+search.engine+". Resultados encontrados: "+results.length+". Páginas abiertas: "+pages.length+". Páginas con texto útil: "+usable.length+".",""];
+  if(!usable.length){
+   lines.push("La búsqueda sí encontró "+results.length+" resultados, pero no fue posible extraer texto útil de las "+pages.length+" páginas abiertas.");
+   if(failed.length)lines.push("Motivos detectados: "+failed.slice(0,5).map(p=>p.title+": "+p.error).join(" | "));
+   lines.push("La investigación no se considera exitosa y no se guardó contenido web como conocimiento. Intenta otro término o una búsqueda más específica.");
+  }
+  for(const p of usable)lines.push("FUENTE: "+p.title+"\nURL: "+p.url+"\nExtracto: "+p.text.slice(0,2600)+"\n");
+  if(usable.length)lines.push("Evaluación: NEXUS conserva estos resultados como información pendiente de corroboración. Contrasta las fuentes, sus fechas, autores y evidencias antes de tratar una afirmación como hecho.");
   const result=lines.join("\n");
-  for(const p of usable){const content=("Fuente consultada sobre "+job.topic+": "+p.title+". "+p.text).slice(0,3500);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);}
-  await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status,evidence) VALUES($1,'web_research','research','claim_needs_evidence',$2)",[result,usable.map(p=>p.url).join("\n").slice(0,8000)]);
-  await pool.query("UPDATE research_jobs SET status='completed',result=$2,finished_at=NOW() WHERE id=$1",[job.id,result]);
- }catch(e){console.error("Web research:",e.message);await pool.query("UPDATE research_jobs SET status='failed',result=$2,finished_at=NOW() WHERE id=$1",[job.id,"No se pudo completar la investigación web: "+e.message]);}
+  for(const p of usable){
+   const content=("Fuente consultada sobre "+job.topic+": "+p.title+". "+p.text).slice(0,3500);
+   await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);
+  }
+  if(usable.length)await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status,evidence) VALUES($1,'web_research','research','claim_needs_evidence',$2)",[result,usable.map(p=>p.url).join("\n").slice(0,8000)]);
+  await pool.query("UPDATE research_jobs SET status=$2,result=$3,finished_at=NOW() WHERE id=$1",[job.id,usable.length?"completed":"failed",result]);
+ }catch(e){
+  console.error("Web research:",e.message);
+  const result="Investigación no completada: "+e.message+". No se guardó como conocimiento.";
+  await pool.query("UPDATE research_jobs SET status='failed',result=$2,finished_at=NOW() WHERE id=$1",[job.id,result]);
+ }
 }
 
 function sourceReliability(item){
@@ -118,9 +181,9 @@ function localReply(message,items){
  return{reply:"He recibido tu mensaje. Puedo usar lo aprendido cuando sea relevante, evaluar de dónde viene y señalar lo que aún no está confirmado."};
 }
 async function researchQuestion(topic){
- const results=await webSearch(topic),pages=await Promise.all(results.slice(0,5).map(readWebPage)),usable=pages.filter(p=>p.text&&p.text.length>180);
+ const search=await webSearch(topic),pages=await Promise.all(search.results.slice(0,7).map(readWebPage)),usable=pages.filter(p=>p.text&&p.text.length>180);
  if(pool)for(const p of usable){const content=("Consulta adicional sobre "+topic+": "+p.title+". "+p.text).slice(0,3500);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);}
- return usable;
+ return{pages:usable,found:search.results.length,opened:pages.length,engine:search.engine,errors:pages.filter(p=>!p.text).map(p=>p.title+": "+p.error)};
 }
 app.get("/api/health",async(_req,res)=>{let database="not_configured",memoryCount=0;if(pool)try{await pool.query("SELECT 1");database="connected";const c=await pool.query("SELECT COUNT(*)::int AS total FROM knowledge_items");memoryCount=c.rows[0].total}catch{database="unavailable"}res.json({ok:true,app:"NEXUS.AI",database,aiConfigured:false,reasoningEngine:"local_rules_v1",memoryCount})});
 app.get("/api/memories",async(_req,res)=>{if(!pool)return res.json({items:[],knowledge:[],storage:"database_not_configured"});try{const [m,k]=await Promise.all([pool.query("SELECT id,content,source,knowledge_type,epistemic_status,evidence,created_at FROM memories ORDER BY created_at DESC LIMIT 100"),pool.query("SELECT id,content,kind,status,source,evidence,created_at FROM knowledge_items ORDER BY created_at DESC LIMIT 100")]);res.json({items:m.rows,knowledge:k.rows,storage:"neon_postgres"})}catch(e){console.error("Memory read:",e.message);res.status(503).json({error:"No se pudo consultar la memoria."})}});
@@ -133,8 +196,11 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  if(result.learn){const item=await saveLearning(result.learn,"chat_statement");await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','learning','hypothesis')",[result.learn]);return res.json({answer:result.reply,memorySaved:true,knowledgeStatus:"hypothesis",knowledgeId:item.id})}
  let answer=result.reply,webSources=[];
  if(result.needsResearch&&message.length>=8){
-  try{webSources=await researchQuestion(message);if(webSources.length)answer+="\n\nNueva comprobación web ("+webSources.length+" páginas consultadas):\n"+webSources.map(p=>"- "+p.title+"\n"+p.text.slice(0,850)+"\nFuente: "+p.url+"\nConfianza inicial: "+sourceReliability({evidence:p.url}).label).join("\n\n")+"\n\nEstas fuentes nuevas amplían la comparación, pero no se marcan automáticamente como verdad. Si las fuentes discrepan, te mostraré la diferencia en lugar de inventar un ganador.";}
-  catch(e){console.error("Chat research:",e.message);answer+="\n\nIntenté ampliar la búsqueda web, pero el buscador no respondió. Mantengo la información como provisional."}
+  try{
+   const research=await researchQuestion(message);webSources=research.pages;
+   if(webSources.length)answer+="\n\nNueva comprobación web ("+webSources.length+" páginas con texto útil; "+research.found+" resultados encontrados mediante "+research.engine+"):\n"+webSources.map(p=>"- "+p.title+"\n"+p.text.slice(0,850)+"\nFuente: "+p.url+"\nConfianza inicial: "+sourceReliability({evidence:p.url}).label).join("\n\n")+"\n\nEstas fuentes amplían la comparación, pero no se marcan automáticamente como verdad.";
+   else answer+="\n\nLa búsqueda web no produjo contenido utilizable. Resultados encontrados: "+research.found+"; páginas abiertas: "+research.opened+". "+(research.errors.slice(0,4).join(" | ")||"No se pudo extraer texto de las páginas.")+" No guardaré esta búsqueda vacía como conocimiento.";
+  }catch(e){console.error("Chat research:",e.message);answer+="\n\nLa investigación web falló: "+e.message+". No guardaré esta búsqueda vacía como conocimiento."}
  }
  await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','conversation','unclassified')",[message]);
  res.json({answer,memorySaved:true,reasoning:"local_rules_v2",webSources: webSources.map(p=>({title:p.title,url:p.url}))});
