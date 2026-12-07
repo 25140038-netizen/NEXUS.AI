@@ -32,8 +32,23 @@ async function saveLearning(content,source="user",evidence=null){
 function decodeHtml(s){return String(s||"").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&nbsp;/g," ").replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n)||32));}
 function htmlText(html){return decodeHtml(String(html||"").replace(/<(script|style|noscript|svg|nav|footer|header)[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi,"\n").replace(/<[^>]+>/g," ").replace(/\s+/g," ")).trim();}
 function safeHttpUrl(raw){try{const u=new URL(raw);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return null;const h=u.hostname.toLowerCase();if(h==="localhost"||h==="127.0.0.1"||h==="0.0.0.0"||h==="::1"||h.endsWith(".local")||/^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u.href}catch{return null}}
+
+function researchQuery(topic){
+ const terms=tokenize(topic).filter(t=>t.length>2&&!/^(que|como|cuando|donde|cual|quien|porque|definicion|explicacion|informacion|sobre)$/.test(t));
+ const core=[...new Set(terms)];
+ if(!core.length)return String(topic||"").trim();
+ const phrase=core.join(" ");
+ return '"'+phrase+'" definición concepto explicación';
+}
+function resultRelevance(item,topic){
+ const terms=tokenize(topic).filter(t=>t.length>2);
+ if(!terms.length)return 1;
+ const haystack=tokenize((item.title||"")+" "+(item.description||"")+" "+(item.url||""));
+ const hits=terms.filter(t=>haystack.includes(t)).length;
+ return hits/terms.length;
+}
 async function webSearch(topic){
- const query=String(topic||"").trim();
+ const query=researchQuery(topic);
  const endpoints=[
   {name:"Bing RSS",url:"https://www.bing.com/search?format=rss&q="+encodeURIComponent(query)},
   {name:"DuckDuckGo HTML",url:"https://html.duckduckgo.com/html/?q="+encodeURIComponent(query)},
@@ -49,12 +64,12 @@ async function webSearch(topic){
     const items=body.match(/<item\b[\s\S]*?<\/item>/gi)||[];
     for(const item of items){
      const titleMatch=item.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i);
-     const linkMatch=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);
+     const linkMatch=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);\n     const descMatch=item.match(/<description(?:\s[^>]*)?>([\s\S]*?)<\/description>/i);
      if(!titleMatch||!linkMatch)continue;
      const title=htmlText(titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1"));
-     const raw=decodeHtml(linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim());
+     const raw=decodeHtml(linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim());\n     const description=descMatch?htmlText(descMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")):"";
      const url=safeHttpUrl(raw);
-     if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title});
+     if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title,description});
      if(results.length>=10)break;
     }
    }else{
@@ -72,7 +87,7 @@ async function webSearch(topic){
      if(results.length>=10)break;
     }
    }
-   if(results.length)return{results,engine:endpoint.name};
+   const relevant=results.filter(x=>resultRelevance(x,topic)>=0.34);\n   if(relevant.length)return{results:relevant,engine:endpoint.name,query};
    failures.push(endpoint.name+": respondió, pero no devolvió enlaces reconocibles");
   }catch(e){failures.push(endpoint.name+": "+e.message)}
  }
@@ -141,7 +156,7 @@ async function runResearchJob(jobId){
   const failed=pages.filter(p=>!p.text);
   let result;
   if(usable.length){
-   result="Buscador: "+search.engine+" · "+results.length+" resultados encontrados · "+pages.length+" páginas abiertas · "+usable.length+" páginas con texto útil.\n\n"+summarizeResearch(job.topic,usable);
+   result="Buscador: "+search.engine+" · "+results.length+" resultados relevantes · "+pages.length+" páginas abiertas · "+usable.length+" páginas con texto útil.\nBúsqueda afinada: "+search.query+"\n\n"+summarizeResearch(job.topic,usable);
   }else{
    result="Investigación no completada: se encontraron "+results.length+" resultados y se abrieron "+pages.length+" páginas, pero ninguna ofreció texto útil.\n"+(failed.length?"Motivos: "+failed.slice(0,5).map(p=>p.title+": "+p.error).join(" | ")+"\n":"")+"No se guardó contenido web como conocimiento. Prueba con un tema más específico.";
   }
@@ -230,7 +245,7 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  if(result.needsResearch&&message.length>=8){
   try{
    const research=await researchQuestion(message);webSources=research.pages;
-   if(webSources.length)answer+="\n\n"+summarizeResearch(message,webSources)+"\n\nSe consultaron "+research.found+" resultados mediante "+research.engine+". La información nueva queda pendiente de corroboración.";
+   if(webSources.length)answer="Encontré información relacionada con tu pregunta.\n\n"+summarizeResearch(message,webSources)+"\n\nBúsqueda afinada: "+research.query+"\nSe consultaron "+research.found+" resultados mediante "+research.engine+". La información nueva queda pendiente de corroboración.";
    else answer+="\n\nLa búsqueda web no produjo contenido utilizable. Resultados encontrados: "+research.found+"; páginas abiertas: "+research.opened+". "+(research.errors.slice(0,4).join(" | ")||"No se pudo extraer texto de las páginas.")+" No guardaré esta búsqueda vacía como conocimiento.";
   }catch(e){console.error("Chat research:",e.message);answer+="\n\nLa investigación web falló: "+e.message+". No guardaré esta búsqueda vacía como conocimiento."}
  }
