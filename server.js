@@ -89,6 +89,7 @@ function possibleDisagreement(rows){
  return false;
 }
 function localReply(message,items){
+ const normalized=String(message||'').toLocaleLowerCase('es').replace(/^[¿¡\\s]+/,'').trim();
  const intent=classify(message),parsed=parseStatement(message);
  if(parsed)return{learn:message,reply:"Guardaré esa afirmación como conocimiento provisional. Podré utilizarla cuando sea relevante, indicando que aún no está verificada."};
  const matches=rankLearnedKnowledge(message,items);
@@ -99,7 +100,7 @@ function localReply(message,items){
  }
  if(answer)return{reply:answer,needsResearch:true};
  if(/^(hola|buenas|hey|buenos dias|buenas tardes)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Ahora puedo recuperar conocimientos provisionales, compararlos por relevancia y estimar la confiabilidad de sus fuentes."};
- if(/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
+ if(/^(quien|que|como|por que|cuando|donde|cual|cuanto|cuanta|cuantos|cuantas)\\b/i.test(normalized))return{reply:"No encontré suficiente información relacionada en mi memoria. Buscaré fuentes web antes de concluir.",needsResearch:true};
  return{reply:"He recibido tu mensaje. Puedo usar lo aprendido cuando sea relevante, evaluar de dónde viene y señalar lo que aún no está confirmado."};
 }
 async function researchQuestion(topic){
