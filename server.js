@@ -66,6 +66,11 @@ async function runResearchJob(jobId){
 function localReply(message,items){
  const intent=classify(message),parsed=parseStatement(message);
  if(parsed)return{learn:message,reply:"Guardaré esa afirmación como hipótesis, porque todavía no tengo evidencia independiente que la compruebe."};
+ const terms=tokenize(message);
+ const documentMatches=items.filter(x=>["uploaded_file","web_research"].includes(x.source)).map(x=>{
+  const hay=tokenize(x.content||"");const score=terms.reduce((n,t)=>n+(hay.includes(t)?1:0),0);return{...x,score};
+ }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,3);
+ if(documentMatches.length)return{reply:"Encontré información relacionada en lo que me enseñaste o investigué:\n\n"+documentMatches.map(x=>"- "+x.content.slice(0,1100)+(x.evidence?"\nFuente: "+x.evidence:"")).join("\n\n")+"\n\nEstos fragmentos son referencias de mi memoria, no una verificación automática de que todo sea correcto."};
  const answer=answerFromKnowledge(message,items);if(answer)return{reply:answer};
  if(/^(hola|buenas|hey|buenos dias|buenas tardes)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Hola. Soy NEXUS.AI. Mi motor de razonamiento local está activo. Enséñame con «Aprende que ...» y guardaré afirmaciones nuevas como hipótesis hasta que haya evidencia suficiente."};
  if(/^(quien|quién|que|qué|como|cómo|por que|por qué|cuando|cuándo|donde|dónde)\b/i.test(message.toLocaleLowerCase("es")))return{reply:"Todavía no tengo información suficiente en mi memoria para responder con confianza. Puedes enseñarme datos y reglas. No voy a inventar una respuesta ni fingir que la verifiqué."};
