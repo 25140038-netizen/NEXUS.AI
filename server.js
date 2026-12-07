@@ -1,8 +1,11 @@
 const express=require("express");
 const path=require("path");
 const {Pool}=require("pg");
+const multer=require("multer");
+const mammoth=require("mammoth");
+const pdfParse=require("pdf-parse");
 const {parseStatement,classify,infer,answerFromKnowledge,tokenize}=require("./reasoning");
-const app=express(),PORT=process.env.PORT||10000;
+const app=express(),PORT=process.env.PORT||10000;\nconst upload=multer({storage:multer.memoryStorage(),limits:{fileSize:12*1024*1024,files:5}});
 const pool=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_URL.includes("localhost")?false:{rejectUnauthorized:false}}):null;
 app.disable("x-powered-by");app.set("trust proxy",1);app.use(express.json({limit:"1mb"}));app.use(express.static(path.join(__dirname,"public")));
 async function initDb(){
@@ -15,7 +18,7 @@ async function initDb(){
  CREATE TABLE IF NOT EXISTS knowledge_items(id BIGSERIAL PRIMARY KEY,content TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('fact','rule','note')),subject TEXT,predicate TEXT,object TEXT,status TEXT NOT NULL CHECK(status IN ('hypothesis','claim_needs_evidence','verified','inferred')),source TEXT NOT NULL DEFAULT 'user',evidence TEXT,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
  CREATE INDEX IF NOT EXISTS knowledge_items_subject_idx ON knowledge_items(subject);
  CREATE TABLE IF NOT EXISTS research_jobs(id BIGSERIAL PRIMARY KEY,topic TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',result TEXT,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),finished_at TIMESTAMPTZ);
- CREATE INDEX IF NOT EXISTS research_jobs_status_idx ON research_jobs(status,created_at);
+ CREATE INDEX IF NOT EXISTS research_jobs_status_idx ON research_jobs(status,created_at);\n CREATE TABLE IF NOT EXISTS uploaded_documents(id BIGSERIAL PRIMARY KEY,filename TEXT NOT NULL,mime_type TEXT,byte_size INTEGER NOT NULL,character_count INTEGER NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
  `);
  const builtins=["Una afirmación no queda demostrada solo por repetirla.","Una conclusión lógica depende de la validez de sus premisas.","Si A es igual a B y B es igual a C, entonces A es igual a C."];
  for(const content of builtins)await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) SELECT $1,'note','verified','built_in_logic','Regla lógica básica del motor' WHERE NOT EXISTS(SELECT 1 FROM knowledge_items WHERE content=$1 AND source='built_in_logic')",[content]);
@@ -24,6 +27,41 @@ async function getKnowledge(limit=500){if(!pool)return[];const r=await pool.quer
 async function saveLearning(content,source="user",evidence=null){
  const p=parseStatement(content),r=await pool.query("INSERT INTO knowledge_items(content,kind,subject,predicate,object,status,source,evidence) VALUES($1,$2,$3,$4,$5,'hypothesis',$6,$7) RETURNING id,content,kind,status,source,evidence",[String(content).slice(0,4000),p?.kind||"note",p?.subject||null,p?.predicate||null,p?.object||null,source,evidence]);return r.rows[0]
 }
+
+function decodeHtml(s){return String(s||"").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&nbsp;/g," ").replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n)||32));}
+function htmlText(html){return decodeHtml(String(html||"").replace(/<(script|style|noscript|svg|nav|footer|header)[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi,"\n").replace(/<[^>]+>/g," ").replace(/\s+/g," ")).trim();}
+function safeHttpUrl(raw){try{const u=new URL(raw);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return null;const h=u.hostname.toLowerCase();if(h==="localhost"||h==="127.0.0.1"||h==="0.0.0.0"||h==="::1"||h.endsWith(".local")||/^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u.href}catch{return null}}
+async function webSearch(topic){
+ const endpoint="https://html.duckduckgo.com/html/?q="+encodeURIComponent(topic);
+ const response=await fetch(endpoint,{headers:{"User-Agent":"Mozilla/5.0 (compatible; NEXUSResearch/1.0)","Accept":"text/html"},signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw new Error("El buscador web respondió con HTTP "+response.status);
+ const html=await response.text(),results=[],re=/<a[^>]+class=["'][^"']*result__a[^"']*["'][^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;let m;
+ while((m=re.exec(html))&&results.length<8){let href=decodeHtml(m[1]);try{const parsed=new URL(href);if(parsed.hostname.includes("duckduckgo.com")&&parsed.searchParams.has("uddg"))href=decodeURIComponent(parsed.searchParams.get("uddg"))}catch{}const url=safeHttpUrl(href);const title=htmlText(m[2]);if(url&&title&&!results.some(x=>x.url===url))results.push({url,title})}
+ return results;
+}
+async function readWebPage(item){
+ try{const r=await fetch(item.url,{headers:{"User-Agent":"Mozilla/5.0 (compatible; NEXUSResearch/1.0)","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"follow",signal:AbortSignal.timeout(12000)});if(!r.ok)return{...item,text:"",error:"HTTP "+r.status};const finalUrl=safeHttpUrl(r.url);if(!finalUrl)return{...item,text:"",error:"Redirección no permitida"};const type=r.headers.get("content-type")||"";if(!/text\/html|text\/plain|application\/xhtml\+xml/i.test(type))return{...item,text:"",error:"Formato de página no compatible"};const body=await r.text();return{...item,url:finalUrl,text:htmlText(body).slice(0,9000)}}catch(e){return{...item,text:"",error:e.message}}
+}
+async function runResearchJob(jobId){
+ if(!pool)return;
+ const claimed=await pool.query("UPDATE research_jobs SET status='processing' WHERE id=$1 AND status='pending' RETURNING id,topic",[jobId]);
+ if(!claimed.rowCount)return;
+ const job=claimed.rows[0];
+ try{
+  const results=await webSearch(job.topic);
+  const pages=await Promise.all(results.slice(0,5).map(readWebPage));
+  const usable=pages.filter(p=>p.text&&p.text.length>180);
+  const lines=["Investigación web: "+job.topic,"Consulté un buscador web y abrí "+usable.length+" páginas. Las fuentes son pistas documentales, no garantía automática de verdad.",""];
+  if(!usable.length)lines.push("No pude extraer texto suficiente de las páginas encontradas. Intenta reformular el tema.");
+  for(const p of usable){lines.push("FUENTE: "+p.title,"\nURL: "+p.url,"\nExtracto: "+p.text.slice(0,2600),"\n");}
+  lines.push("Evaluación: NEXUS conserva estos resultados como información pendiente de corroboración. Contrasta las fuentes, sus fechas, autores y evidencias antes de tratar una afirmación como hecho.");
+  const result=lines.join("\n");
+  for(const p of usable){const content=("Fuente consultada sobre "+job.topic+": "+p.title+". "+p.text).slice(0,3500);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);}
+  await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status,evidence) VALUES($1,'web_research','research','claim_needs_evidence',$2)",[result,usable.map(p=>p.url).join("\n").slice(0,8000)]);
+  await pool.query("UPDATE research_jobs SET status='completed',result=$2,finished_at=NOW() WHERE id=$1",[job.id,result]);
+ }catch(e){console.error("Web research:",e.message);await pool.query("UPDATE research_jobs SET status='failed',result=$2,finished_at=NOW() WHERE id=$1",[job.id,"No se pudo completar la investigación web: "+e.message]);}
+}
+
 function localReply(message,items){
  const intent=classify(message),parsed=parseStatement(message);
  if(parsed)return{learn:message,reply:"Guardaré esa afirmación como hipótesis, porque todavía no tengo evidencia independiente que la compruebe."};
@@ -44,7 +82,32 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status) VALUES($1,'chat','conversation','unclassified')",[message]);
  res.json({answer:result.reply,memorySaved:true,reasoning:"local_rules_v1"});
  }catch(e){console.error("Chat:",e.message);res.status(500).json({error:"Error al consultar Neon o el motor de razonamiento."})}});
-app.post("/api/research",async(req,res)=>{const topic=String(req.body?.topic||"").trim();if(!topic||topic.length>500)return res.status(400).json({error:"Escribe un tema de hasta 500 caracteres."});if(!pool)return res.status(503).json({error:"Configura Neon para guardar investigaciones."});try{const r=await pool.query("INSERT INTO research_jobs(topic) VALUES($1) RETURNING id,topic,status,created_at",[topic]);res.status(201).json({job:r.rows[0]})}catch{res.status(500).json({error:"No se pudo guardar la tarea."})}});
+
+app.post("/api/upload",upload.array("files",5),async(req,res)=>{
+ if(!pool)return res.status(503).json({error:"Neon no está conectado."});
+ if(!req.files?.length)return res.status(400).json({error:"Selecciona al menos un archivo."});
+ const saved=[];
+ try{
+  for(const file of req.files){
+   const name=String(file.originalname||"archivo").replace(/[\\/\0]/g,"_").slice(0,180),ext=path.extname(name).toLowerCase();let content="";
+   if([".txt",".md",".csv",".json",".html",".xml"].includes(ext)){content=file.buffer.toString("utf8");if(ext===".html")content=htmlText(content)}
+   else if(ext===".pdf"){const parsed=await pdfParse(file.buffer);content=parsed.text||""}
+   else if(ext===".docx"){const parsed=await mammoth.extractRawText({buffer:file.buffer});content=parsed.value||""}
+   else return res.status(400).json({error:"Formato no compatible: "+name+". Usa TXT, MD, CSV, JSON, HTML, XML, PDF o DOCX."});
+   content=content.replace(/\0/g,"").trim().slice(0,200000);
+   if(!content)continue;
+   const doc=await pool.query("INSERT INTO uploaded_documents(filename,mime_type,byte_size,character_count) VALUES($1,$2,$3,$4) RETURNING id,filename,character_count",[name,file.mimetype,file.size,content.length]);
+   const docId=doc.rows[0].id;
+   for(let i=0;i<content.length;i+=2800){const chunk=content.slice(i,i+2800);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','uploaded_file',$2)",[chunk,"Documento #"+docId+": "+name+" (fragmento "+(Math.floor(i/2800)+1)+")"])}
+   await pool.query("INSERT INTO memories(content,source,knowledge_type,epistemic_status,evidence) VALUES($1,'file_upload','document','claim_needs_evidence',$2)",["Documento incorporado a la memoria: "+name+". "+content.slice(0,1200),"Documento #"+docId]);
+   saved.push({id:docId,filename:name,characters:content.length});
+  }
+  if(!saved.length)return res.status(400).json({error:"No se encontró texto legible en los archivos."});
+  res.status(201).json({message:"Contenido extraído y guardado en la memoria de NEXUS. Se conserva como información pendiente de verificación.",documents:saved});
+ }catch(e){console.error("File upload:",e.message);res.status(500).json({error:"No se pudo leer o guardar el archivo. Comprueba que no esté dañado."})}
+});
+
+app.post("/api/research",async(req,res)=>{const topic=String(req.body?.topic||"").trim();if(!topic||topic.length>500)return res.status(400).json({error:"Escribe un tema de hasta 500 caracteres."});if(!pool)return res.status(503).json({error:"Configura Neon para guardar investigaciones."});try{const r=await pool.query("INSERT INTO research_jobs(topic) VALUES($1) RETURNING id,topic,status,created_at",[topic]);const job=r.rows[0];setImmediate(()=>runResearchJob(job.id));res.status(201).json({job,message:"Investigación web iniciada."})}catch{res.status(500).json({error:"No se pudo guardar la tarea."})}});
 app.get("/api/research",async(_req,res)=>{if(!pool)return res.json({items:[]});try{const r=await pool.query("SELECT id,topic,status,result,created_at,finished_at FROM research_jobs ORDER BY created_at DESC LIMIT 50");res.json({items:r.rows})}catch{res.status(503).json({error:"No se pudieron cargar las investigaciones."})}});
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
-initDb().then(()=>app.listen(PORT,()=>console.log("NEXUS.AI motor local activo en puerto "+PORT))).catch(e=>{console.error("No se pudo iniciar Neon:",e.message);process.exit(1)});
+initDb().then(()=>app.listen(PORT,()=>{console.log("NEXUS.AI motor local activo en puerto "+PORT);pool.query("SELECT id FROM research_jobs WHERE status='pending' ORDER BY created_at ASC").then(r=>r.rows.forEach(x=>setImmediate(()=>runResearchJob(x.id)))).catch(e=>console.error("Pending research:",e.message))})).catch(e=>{console.error("No se pudo iniciar Neon:",e.message);process.exit(1)});
