@@ -64,10 +64,12 @@ async function webSearch(topic){
     const items=body.match(/<item\b[\s\S]*?<\/item>/gi)||[];
     for(const item of items){
      const titleMatch=item.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i);
-     const linkMatch=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);\n     const descMatch=item.match(/<description(?:\s[^>]*)?>([\s\S]*?)<\/description>/i);
+     const linkMatch=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);
+     const descMatch=item.match(/<description(?:\s[^>]*)?>([\s\S]*?)<\/description>/i);
      if(!titleMatch||!linkMatch)continue;
      const title=htmlText(titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1"));
-     const raw=decodeHtml(linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim());\n     const description=descMatch?htmlText(descMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")):"";
+     const raw=decodeHtml(linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim());
+     const description=descMatch?htmlText(descMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")):"";
      const url=safeHttpUrl(raw);
      if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title,description});
      if(results.length>=10)break;
@@ -87,7 +89,8 @@ async function webSearch(topic){
      if(results.length>=10)break;
     }
    }
-   const relevant=results.filter(x=>resultRelevance(x,topic)>=0.34);\n   if(relevant.length)return{results:relevant,engine:endpoint.name,query};
+   const relevant=results.filter(x=>resultRelevance(x,topic)>=0.25);
+   if(relevant.length)return{results:relevant,engine:endpoint.name,query};
    failures.push(endpoint.name+": respondió, pero no devolvió enlaces reconocibles");
   }catch(e){failures.push(endpoint.name+": "+e.message)}
  }
@@ -230,7 +233,7 @@ function localReply(message,items){
 async function researchQuestion(topic){
  const search=await webSearch(topic),pages=await Promise.all(search.results.slice(0,7).map(readWebPage)),usable=pages.filter(p=>p.text&&p.text.length>180);
  if(pool)for(const p of usable){const content=("Consulta adicional sobre "+topic+": "+p.title+". "+p.text).slice(0,3500);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);}
- return{pages:usable,found:search.results.length,opened:pages.length,engine:search.engine,errors:pages.filter(p=>!p.text).map(p=>p.title+": "+p.error)};
+ return{pages:usable,found:search.results.length,opened:pages.length,engine:search.engine,query:search.query,errors:pages.filter(p=>!p.text).map(p=>p.title+": "+p.error)};
 }
 app.get("/api/health",async(_req,res)=>{let database="not_configured",memoryCount=0;if(pool)try{await pool.query("SELECT 1");database="connected";const c=await pool.query("SELECT COUNT(*)::int AS total FROM knowledge_items");memoryCount=c.rows[0].total}catch{database="unavailable"}res.json({ok:true,app:"NEXUS.AI",database,aiConfigured:false,reasoningEngine:"local_rules_v1",memoryCount})});
 app.get("/api/memories",async(_req,res)=>{if(!pool)return res.json({items:[],knowledge:[],storage:"database_not_configured"});try{const [m,k]=await Promise.all([pool.query("SELECT id,content,source,knowledge_type,epistemic_status,evidence,created_at FROM memories ORDER BY created_at DESC LIMIT 100"),pool.query("SELECT id,content,kind,status,source,evidence,created_at FROM knowledge_items ORDER BY created_at DESC LIMIT 100")]);res.json({items:m.rows,knowledge:k.rows,storage:"neon_postgres"})}catch(e){console.error("Memory read:",e.message);res.status(503).json({error:"No se pudo consultar la memoria."})}});
