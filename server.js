@@ -7,7 +7,7 @@ const pool=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATAB
 app.disable("x-powered-by");app.set("trust proxy",1);app.use(express.json({limit:"1mb"}));app.use(express.static(path.join(__dirname,"public")));
 async function initDb(){
  if(!pool)return;
- await pool.query(\`
+ await pool.query(`
  CREATE TABLE IF NOT EXISTS memories(id BIGSERIAL PRIMARY KEY,content TEXT NOT NULL,source TEXT NOT NULL DEFAULT 'chat',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
  ALTER TABLE memories ADD COLUMN IF NOT EXISTS knowledge_type TEXT NOT NULL DEFAULT 'conversation';
  ALTER TABLE memories ADD COLUMN IF NOT EXISTS epistemic_status TEXT NOT NULL DEFAULT 'unclassified';
@@ -16,7 +16,7 @@ async function initDb(){
  CREATE INDEX IF NOT EXISTS knowledge_items_subject_idx ON knowledge_items(subject);
  CREATE TABLE IF NOT EXISTS research_jobs(id BIGSERIAL PRIMARY KEY,topic TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',result TEXT,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),finished_at TIMESTAMPTZ);
  CREATE INDEX IF NOT EXISTS research_jobs_status_idx ON research_jobs(status,created_at);
- \`);
+ `);
  const builtins=["Una afirmación no queda demostrada solo por repetirla.","Una conclusión lógica depende de la validez de sus premisas.","Si A es igual a B y B es igual a C, entonces A es igual a C."];
  for(const content of builtins)await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) SELECT $1,'note','verified','built_in_logic','Regla lógica básica del motor' WHERE NOT EXISTS(SELECT 1 FROM knowledge_items WHERE content=$1 AND source='built_in_logic')",[content]);
 }
