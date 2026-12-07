@@ -6,7 +6,7 @@ function parseStatement(input){
  const text=clean(input);let m=text.match(/^todos los (.+?) son (.+)$/i)||text.match(/^todas las (.+?) son (.+)$/i);
  if(m)return{kind:"rule",subject:key(m[1]),predicate:"is_a",object:key(m[2]),text};
  m=text.match(/^(.+?) es (?:un|una) (.+)$/i)||text.match(/^(.+?) es (.+)$/i);
- if(m&&m[1].length<100&&m[2].length<100&&!/^(?:que|como|donde|cuando|por que)\b/i.test(m[1]))return{kind:"fact",subject:key(m[1]),predicate:"is_a",object:key(m[2]),text};
+ if(m&&m[1].length<100&&m[2].length<100&&!/^(?:que|como|donde|cuando|quien|cual|cuanto|por que)\b/i.test(m[1]))return{kind:"fact",subject:key(m[1]),predicate:"is_a",object:key(m[2]),text};
  return null;
 }
 function tokenize(text){return key(text).split(/\s+/).filter(w=>w.length>2&&!STOP.has(w))}
