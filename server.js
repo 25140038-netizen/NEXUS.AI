@@ -149,12 +149,38 @@ function topicTerms(topic){
  const expanded={nfl:["nfl","national","football","league","liga","profesional","americano","estados","unidos","equipos","temporada"],nba:["nba","national","basketball","association","baloncesto","liga","profesional"],fifa:["fifa","federacion","futbol","internacional"]};
  return [...new Set([...base,...(expanded[base[0]]||[])])];
 }
-function researchSentences(text){
- const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app)/i;
- return String(text||"").replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim())
-  .filter(s=>s.length>=65&&s.length<=420&&!noise.test(s)&&/[a-záéíóúñ]{3,}\s+[a-záéíóúñ]{3,}/i.test(s));
+function isSpanishQuestion(topic){
+ const text=String(topic||"").toLocaleLowerCase("es");
+ return /[áéíóúñ¿¡]/.test(text)||/\\b(que|qué|como|cómo|quien|quién|cuando|cuándo|donde|dónde|por que|por qué|explica|define|dime|cual|cuál|cuanto|cuánto)\\b/.test(text);
 }
-function summarizeResearch(topic,pages){
+async function translateToSpanish(text){
+ const input=String(text||"").trim();
+ if(!input)return input;
+ const chunks=[];
+ for(let i=0;i<input.length;i+=3200)chunks.push(input.slice(i,i+3200));
+ const translated=[];
+ for(const chunk of chunks){
+  try{
+   const url="https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q="+encodeURIComponent(chunk);
+   const response=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0"},signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw new Error("HTTP "+response.status);
+   const data=await response.json();
+   const output=Array.isArray(data?.[0])?data[0].map(part=>part?.[0]||"").join(""):"";
+   if(!output.trim())throw new Error("Respuesta de traducción vacía");
+   translated.push(output);
+  }catch(error){
+   console.warn("Traducción automática no disponible:",error.message);
+   translated.push(chunk);
+  }
+ }
+ return translated.join("");
+}
+function researchSentences(text){
+ const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app|exercícios|aulas de matemática|conteúdos escolares|destaques de matemática|fichas|exames)/i;
+ return String(text||"").replace(/\\s+/g," ").split(/(?<=[.!?])\\s+/).map(s=>s.trim().replace(/\\s*\\[\\s*\\d+\\s*\\]/g,"").replace(/\\s*\\(\\s*(?:ver|véase|veja)\\s+[^)]*\\)/gi,""))
+  .filter(s=>s.length>=65&&s.length<=420&&!noise.test(s)&&!/^\\[?\\d+\\]?/.test(s)&&/[a-záéíóúñ]{3,}\\s+[a-záéíóúñ]{3,}/i.test(s));
+}
+async function summarizeResearch(topic,pages){
  const terms=topicTerms(topic),ranked=[];
  for(const page of pages)for(const sentence of researchSentences(page.text)){
   const words=tokenize(sentence),hits=terms.filter(t=>words.includes(t)).length;
@@ -164,15 +190,23 @@ function summarizeResearch(topic,pages){
  const chosen=[],hostCounts={};
  for(const item of ranked){
   const normalized=item.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100);
-  let host="";try{host=new URL(item.page.url).hostname.replace(/^www\./,"")}catch{}
+  let host="";try{host=new URL(item.page.url).hostname.replace(/^www\\./,"")}catch{}
   if(chosen.some(x=>x.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100)===normalized))continue;
   if((hostCounts[host]||0)>=2)continue;
   chosen.push(item);hostCounts[host]=(hostCounts[host]||0)+1;if(chosen.length>=6)break;
  }
- const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\n   "+p.url+"\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
- const summary=chosen.slice(0,3).map(x=>"• "+x.sentence).join("\n");
- const details=chosen.slice(3,6).map(x=>"• "+x.sentence).join("\n");
- return ["RESPUESTA SOBRE: "+topic,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación y publicidad y se priorizó el texto principal. Estos fragmentos son evidencia inicial, no una verificación independiente de cada afirmación."].join("\n");
+ let sentences=chosen.map(x=>x.sentence);
+ let translated=false;
+ if(isSpanishQuestion(topic)&&sentences.length){
+  const marker="\\n<<<NEXUS_FRAGMENT>>>\\n";
+  const result=await translateToSpanish(sentences.join(marker));
+  const parts=result.split(marker);
+  if(parts.length===sentences.length){sentences=parts.map(x=>x.trim());translated=true}
+ }
+ const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\\n   "+p.url+"\\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
+ const summary=sentences.slice(0,3).map(x=>"• "+x).join("\\n");
+ const details=sentences.slice(3,6).map(x=>"• "+x).join("\\n");
+ return ["RESPUESTA SOBRE: "+topic,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+(translated?"Los fragmentos en otros idiomas se tradujeron automáticamente al español. ":"")+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\\n");
 }
 async function runResearchJob(jobId){
  if(!pool)return;
@@ -186,7 +220,7 @@ async function runResearchJob(jobId){
   const failed=pages.filter(p=>!p.text);
   let result;
   if(usable.length){
-   result="Buscador: "+search.engine+" · "+results.length+" resultados relevantes · "+pages.length+" páginas abiertas · "+usable.length+" páginas con texto útil.\nBúsqueda afinada: "+search.query+"\n\n"+summarizeResearch(job.topic,usable);
+   result="Buscador: "+search.engine+" · "+results.length+" resultados relevantes · "+pages.length+" páginas abiertas · "+usable.length+" páginas con texto útil.\nBúsqueda afinada: "+search.query+"\n\n"+await summarizeResearch(job.topic,usable);
   }else{
    result="Investigación no completada: se encontraron "+results.length+" resultados y se abrieron "+pages.length+" páginas, pero ninguna ofreció texto útil.\n"+(failed.length?"Motivos: "+failed.slice(0,5).map(p=>p.title+": "+p.error).join(" | ")+"\n":"")+"No se guardó contenido web como conocimiento. Prueba con un tema más específico.";
   }
@@ -275,7 +309,7 @@ app.post("/api/chat",async(req,res)=>{const message=String(req.body?.message||""
  if(result.needsResearch&&message.length>=8){
   try{
    const research=await researchQuestion(message);webSources=research.pages;
-   if(webSources.length)answer="Encontré información relacionada con tu pregunta.\n\n"+summarizeResearch(message,webSources)+"\n\nBúsqueda afinada: "+research.query+"\nSe consultaron "+research.found+" resultados mediante "+research.engine+". La información nueva queda pendiente de corroboración.";
+   if(webSources.length)answer="Encontré información relacionada con tu pregunta.\n\n"+await summarizeResearch(message,webSources)+"\n\nBúsqueda afinada: "+research.query+"\nSe consultaron "+research.found+" resultados mediante "+research.engine+". La información nueva queda pendiente de corroboración.";
    else answer+="\n\nLa búsqueda web no produjo contenido utilizable. Resultados encontrados: "+research.found+"; páginas abiertas: "+research.opened+". "+(research.errors.slice(0,4).join(" | ")||"No se pudo extraer texto de las páginas.")+" No guardaré esta búsqueda vacía como conocimiento.";
   }catch(e){console.error("Chat research:",e.message);answer+="\n\nLa investigación web falló: "+e.message+". No guardaré esta búsqueda vacía como conocimiento."}
  }
