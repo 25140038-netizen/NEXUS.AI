@@ -34,7 +34,7 @@ function htmlText(html){return decodeHtml(String(html||"").replace(/<(script|sty
 function safeHttpUrl(raw){try{const u=new URL(raw);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return null;const h=u.hostname.toLowerCase();if(h==="localhost"||h==="127.0.0.1"||h==="0.0.0.0"||h==="::1"||h.endsWith(".local")||/^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u.href}catch{return null}}
 
 function researchQuery(topic){
- const raw=String(topic||"").trim(),terms=tokenize(raw).filter(t=>t.length>2&&!/^(que|como|cuando|donde|cual|quien|porque|definicion|explicacion|informacion|sobre|dime|explica)$/.test(t));
+ const raw=String(topic||"").trim(),terms=coreTopicTerms(raw);
  const core=[...new Set(terms)],phrase=core.join(" ");
  if(!phrase)return raw;
  if(isSpanishQuestion(raw)){
@@ -46,12 +46,16 @@ function researchQuery(topic){
  return '"'+phrase+'" definition overview';
 }
 
+const RESEARCH_STOPWORDS=new Set(["que","qué","es","son","la","el","los","las","un","una","unos","unas","de","del","al","y","o","en","por","para","con","sobre","como","cómo","quien","quién","cuando","cuándo","donde","dónde","cual","cuál","cuanto","cuánto","dime","explica","define","me","se","su","sus","lo","mi","tu","the","what","is","are","of","a","an","and","in","on","for","to","who","how","does","do"]);
+function coreTopicTerms(topic){return [...new Set(tokenize(topic).filter(t=>t.length>2&&!RESEARCH_STOPWORDS.has(t)))];}
+function isBlockedResearchUrl(raw){try{return /(^|\\.)youtube\\.com$|(^|\\.)youtu\\.be$|(^|\\.)tiktok\\.com$|(^|\\.)facebook\\.com$|(^|\\.)instagram\\.com$|(^|\\.)x\\.com$|(^|\\.)twitter\\.com$/.test(new URL(raw).hostname.toLowerCase())}catch{return true}}
 function resultRelevance(item,topic){
- const terms=tokenize(topic).filter(t=>t.length>2);
- if(!terms.length)return 1;
- const haystack=tokenize((item.title||"")+" "+(item.description||"")+" "+(item.url||""));
- const hits=terms.filter(t=>haystack.includes(t)).length;
- return hits/terms.length;
+ const terms=coreTopicTerms(topic);
+ if(!terms.length)return 0;
+ const title=tokenize(item.title||""),desc=tokenize(item.description||""),url=tokenize(item.url||"");
+ const hits=terms.filter(t=>title.includes(t)||desc.includes(t)||url.includes(t));
+ const titleHits=terms.filter(t=>title.includes(t)).length;
+ return Math.min(1,(hits.length/terms.length)*0.75+(titleHits/terms.length)*0.25);
 }
 async function webSearch(topic){
  const query=researchQuery(topic);
@@ -63,7 +67,7 @@ async function webSearch(topic){
  const failures=[];
  for(const endpoint of endpoints){
   try{
-   const response=await fetch(endpoint.url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"application/rss+xml,application/xml,text/xml,text/html;q=0.9,*/*;q=0.8"},signal:AbortSignal.timeout(18000)});
+   const response=await fetch(endpoint.url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"application/rss+xml,application/xml,text/xml,text/html;q=0.9,*/*;q=0.8"},signal:AbortSignal.timeout(9000)});
    if(!response.ok){failures.push(endpoint.name+": HTTP "+response.status);continue}
    const body=await response.text(),results=[];
    if(endpoint.name==="Bing RSS"){
@@ -95,18 +99,19 @@ async function webSearch(topic){
      if(results.length>=10)break;
     }
    }
-   const relevant=results.filter(x=>resultRelevance(x,topic)>=0.25&&(!isSpanishQuestion(topic)||isSpanishResult(x)));
-   if(relevant.length)return{results:relevant,engine:endpoint.name,query};
+   const relevant=results.filter(x=>!isBlockedResearchUrl(x.url)&&resultRelevance(x,topic)>=0.48&&(!isSpanishQuestion(topic)||isSpanishResult(x)));
+   if(relevant.length)return{results:relevant.slice(0,5),engine:endpoint.name,query};
    failures.push(endpoint.name+": respondió, pero no devolvió enlaces reconocibles");
   }catch(e){failures.push(endpoint.name+": "+e.message)}
  }
  throw new Error("Ningún buscador devolvió resultados utilizables. "+failures.join(" | "));
 }
 async function fetchPageSafely(startUrl){
+ if(isBlockedResearchUrl(startUrl))throw new Error("Se excluyó una red social o plataforma de videos, no es una fuente de texto adecuada.");
  let current=safeHttpUrl(startUrl);
  if(!current)throw new Error("URL no permitida");
  for(let hop=0;hop<=5;hop++){
-  const response=await fetch(current,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(15000)});
+  const response=await fetch(current,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(8000)});
   if(response.status>=300&&response.status<400){
    const location=response.headers.get("location");
    if(!location)throw new Error("Redirección sin destino");
@@ -140,18 +145,19 @@ function pageDescription(html){
 }
 async function readWebPage(item){
  try{
+  if(isBlockedResearchUrl(item.url))return{...item,text:"",error:"Plataforma de videos o red social excluida"};
   const {response,url}=await fetchPageSafely(item.url);
   const body=await response.text(),description=pageDescription(body);
   let text=extractPageContent(body);
   if(description&&!text.toLowerCase().includes(description.toLowerCase()))text=description+". "+text;
   text=text.slice(0,12000);
-  if(text.length<100)return{...item,url,text:"",error:"La página no contiene suficiente texto principal legible"};
+  if(text.length<100||/about press copyright contact us creators advertisers developers terms privacy policy how youtube works/i.test(text.slice(0,900)))return{...item,url,text:"",error:"La página contiene principalmente navegación, publicidad o texto de plataforma"};
   return{...item,url,text,description};
  }catch(e){return{...item,text:"",error:e.message}}
 }
 
 function topicTerms(topic){
- const base=tokenize(topic).filter(t=>t.length>2);
+ const base=coreTopicTerms(topic);
  const expanded={nfl:["nfl","national","football","league","liga","profesional","americano","estados","unidos","equipos","temporada"],nba:["nba","national","basketball","association","baloncesto","liga","profesional"],fifa:["fifa","federacion","futbol","internacional"]};
  return [...new Set([...base,...(expanded[base[0]]||[])])];
 }
@@ -207,7 +213,7 @@ async function translateToSpanish(text){
 }
 
 function researchSentences(text){
- const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app|exercícios|aulas de matemática|conteúdos escolares|destaques de matemática|fichas|exames)/i;
+ const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app|exercícios|aulas de matemática|conteúdos escolares|destaques de matemática|fichas|exames|about press copyright|terms privacy policy|how youtube works|official youtube channel)/i;
  return String(text||"").replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim().replace(/\s*\[\s*\d+\s*\]/g,"").replace(/\s*\(\s*(?:ver|véase|veja)\s+[^)]*\)/gi,""))
   .filter(s=>s.length>=55&&s.length<=480&&!noise.test(s)&&!/^\[?\d+\]?/.test(s)&&/[a-záéíóúñ]{3,}\s+[a-záéíóúñ]{3,}/i.test(s));
 }
@@ -223,7 +229,7 @@ async function summarizeResearch(topic,pages){
   const normalized=item.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100);
   let host="";try{host=new URL(item.page.url).hostname.replace(/^www\./,"")}catch{}
   if(chosen.some(x=>x.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100)===normalized))continue;
-  if((hostCounts[host]||0)>=2)continue;
+  if(isBlockedResearchUrl(item.page.url)||(hostCounts[host]||0)>=2)continue;
   chosen.push(item);hostCounts[host]=(hostCounts[host]||0)+1;if(chosen.length>=6)break;
  }
  let sentences=chosen.map(x=>x.sentence);
@@ -249,8 +255,8 @@ async function runResearchJob(jobId){
  const job=claimed.rows[0];
  try{
   const search=await webSearch(job.topic),results=search.results;
-  const pages=await Promise.all(results.slice(0,7).map(readWebPage));
-  const usable=pages.filter(p=>p.text&&p.text.length>180);
+  const pages=await Promise.all(results.slice(0,4).map(readWebPage));
+  const usable=pages.filter(p=>p.text&&p.text.length>220&&researchSentences(p.text).some(s=>coreTopicTerms(job.topic).some(t=>tokenize(s).includes(t))));
   const failed=pages.filter(p=>!p.text);
   let result;
   if(usable.length){
@@ -326,8 +332,9 @@ function localReply(message,items){
  return{reply:"He recibido tu mensaje. Puedo usar lo aprendido cuando sea relevante, evaluar de dónde viene y señalar lo que aún no está confirmado."};
 }
 async function researchQuestion(topic){
- const search=await webSearch(topic),pages=await Promise.all(search.results.slice(0,7).map(readWebPage)),usable=pages.filter(p=>p.text&&p.text.length>180);
- if(pool)for(const p of usable){const content=("Consulta adicional sobre "+topic+": "+p.title+". "+p.text).slice(0,3500);await pool.query("INSERT INTO knowledge_items(content,kind,status,source,evidence) VALUES($1,'note','claim_needs_evidence','web_research',$2)",[content,p.url]);}
+ const search=await webSearch(topic),pages=await Promise.all(search.results.slice(0,4).map(readWebPage)),usable=pages.filter(p=>p.text&&p.text.length>220&&researchSentences(p.text).some(s=>coreTopicTerms(topic).some(t=>tokenize(s).includes(t))));
+ // No se guarda texto bruto de páginas automáticamente: primero debe pasar filtros de contenido y revisión.
+
  return{pages:usable,found:search.results.length,opened:pages.length,engine:search.engine,query:search.query,errors:pages.filter(p=>!p.text).map(p=>p.title+": "+p.error)};
 }
 app.get("/api/health",async(_req,res)=>{let database="not_configured",memoryCount=0;if(pool)try{await pool.query("SELECT 1");database="connected";const c=await pool.query("SELECT COUNT(*)::int AS total FROM knowledge_items");memoryCount=c.rows[0].total}catch{database="unavailable"}res.json({ok:true,app:"NEXUS.AI",database,aiConfigured:false,reasoningEngine:"local_rules_v1",memoryCount})});
