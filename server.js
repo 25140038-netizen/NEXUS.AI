@@ -89,7 +89,7 @@ async function webSearch(topic){
      if(results.length>=10)break;
     }
    }
-   const relevant=results.filter(x=>resultRelevance(x,topic)>=0.25);
+   const relevant=results.filter(x=>resultRelevance(x,topic)>=0.25&&(!isSpanishQuestion(topic)||isSpanishResult(x)));
    if(relevant.length)return{results:relevant,engine:endpoint.name,query};
    failures.push(endpoint.name+": respondió, pero no devolvió enlaces reconocibles");
   }catch(e){failures.push(endpoint.name+": "+e.message)}
@@ -151,7 +151,17 @@ function topicTerms(topic){
 }
 function isSpanishQuestion(topic){
  const text=String(topic||"").toLocaleLowerCase("es");
- return /[áéíóúñ¿¡]/.test(text)||/\\b(que|qué|como|cómo|quien|quién|cuando|cuándo|donde|dónde|por que|por qué|explica|define|dime|cual|cuál|cuanto|cuánto)\\b/.test(text);
+ return /[áéíóúñ¿¡]/.test(text)||/\b(que|qué|como|cómo|quien|quién|cuando|cuándo|donde|dónde|por que|por qué|explica|define|dime|cual|cuál|cuanto|cuánto)\b/.test(text);
+}
+function isSpanishResult(item){
+ const title=String(item.title||"").toLocaleLowerCase("es");
+ let host="";try{host=new URL(item.url).hostname.toLowerCase().replace(/^www\./,"")}catch{}
+ if(/(^|\.)pt$|(^|\.)it$|pt\.wikipedia\.org|it\.wikipedia\.org|pt-khanacademy|somatematica\.com\.br|matematica\.pt/.test(host))return false;
+ if(/wikipedia\.org/.test(host))return host==="es.wikipedia.org";
+ if(/khanacademy\.org/.test(host))return host==="es.khanacademy.org"||/español|matemáticas/.test(title);
+ if(/toda.?materia|educa|unam|gob\.mx|edu\.mx|concepto\.de/.test(host))return true;
+ if(/\b(mathematics|matematica|matemática)\b/.test(title)&&/\b(aulas|exercícios|conteúdos|matematica\.pt)\b/.test(title))return false;
+ return !/\b(mathematics|matematica|matemática)\b/.test(title)||/[áéíóúñ]/.test(title)||/\b(español|castellano|matemáticas)\b/.test(title);
 }
 async function translateToSpanish(text){
  const input=String(text||"").trim();
@@ -177,8 +187,8 @@ async function translateToSpanish(text){
 }
 function researchSentences(text){
  const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app|exercícios|aulas de matemática|conteúdos escolares|destaques de matemática|fichas|exames)/i;
- return String(text||"").replace(/\\s+/g," ").split(/(?<=[.!?])\\s+/).map(s=>s.trim().replace(/\\s*\\[\\s*\\d+\\s*\\]/g,"").replace(/\\s*\\(\\s*(?:ver|véase|veja)\\s+[^)]*\\)/gi,""))
-  .filter(s=>s.length>=65&&s.length<=420&&!noise.test(s)&&!/^\\[?\\d+\\]?/.test(s)&&/[a-záéíóúñ]{3,}\\s+[a-záéíóúñ]{3,}/i.test(s));
+ return String(text||"").replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim().replace(/\s*\[\s*\d+\s*\]/g,"").replace(/\s*\(\s*(?:ver|véase|veja)\s+[^)]*\)/gi,""))
+  .filter(s=>s.length>=55&&s.length<=480&&!noise.test(s)&&!/^\[?\d+\]?/.test(s)&&/[a-záéíóúñ]{3,}\s+[a-záéíóúñ]{3,}/i.test(s));
 }
 async function summarizeResearch(topic,pages){
  const terms=topicTerms(topic),ranked=[];
@@ -190,7 +200,7 @@ async function summarizeResearch(topic,pages){
  const chosen=[],hostCounts={};
  for(const item of ranked){
   const normalized=item.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100);
-  let host="";try{host=new URL(item.page.url).hostname.replace(/^www\\./,"")}catch{}
+  let host="";try{host=new URL(item.page.url).hostname.replace(/^www\./,"")}catch{}
   if(chosen.some(x=>x.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100)===normalized))continue;
   if((hostCounts[host]||0)>=2)continue;
   chosen.push(item);hostCounts[host]=(hostCounts[host]||0)+1;if(chosen.length>=6)break;
@@ -198,15 +208,16 @@ async function summarizeResearch(topic,pages){
  let sentences=chosen.map(x=>x.sentence);
  let translated=false;
  if(isSpanishQuestion(topic)&&sentences.length){
-  const marker="\\n<<<NEXUS_FRAGMENT>>>\\n";
+  const marker="\n<<<NEXUS_FRAGMENT>>>\n";
   const result=await translateToSpanish(sentences.join(marker));
   const parts=result.split(marker);
   if(parts.length===sentences.length){sentences=parts.map(x=>x.trim());translated=true}
  }
- const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\\n   "+p.url+"\\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
- const summary=sentences.slice(0,3).map(x=>"• "+x).join("\\n");
- const details=sentences.slice(3,6).map(x=>"• "+x).join("\\n");
- return ["RESPUESTA SOBRE: "+topic,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+(translated?"Los fragmentos en otros idiomas se tradujeron automáticamente al español. ":"")+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\\n");
+ const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\n   "+p.url+"\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
+ const summary=sentences.slice(0,3).map(x=>"• "+x).join("\n");
+ const details=sentences.slice(3,6).map(x=>"• "+x).join("\n");
+ const intro="RESPUESTA SOBRE: "+String(topic||"").trim();
+ return [intro,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+(translated?"Los fragmentos en otros idiomas se tradujeron automáticamente al español. ":"")+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\n");
 }
 async function runResearchJob(jobId){
  if(!pool)return;
