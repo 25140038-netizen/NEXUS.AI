@@ -59,29 +59,41 @@ function resultRelevance(item,topic){
  return Math.min(1,(hits.length/terms.length)*0.75+(titleHits/terms.length)*0.25);
 }
 async function webSearch(topic){
- const query=researchQuery(topic);
+ const query=researchQuery(topic),spanish=isSpanishQuestion(topic),lang=spanish?"es":"en";
  const endpoints=[
-  {name:"Bing RSS",url:"https://www.bing.com/search?format=rss&q="+encodeURIComponent(query)},
-  {name:"DuckDuckGo HTML",url:"https://html.duckduckgo.com/html/?q="+encodeURIComponent(query)},
-  {name:"DuckDuckGo Lite",url:"https://lite.duckduckgo.com/lite/?q="+encodeURIComponent(query)}
+  {name:"Wikipedia API",kind:"json",url:"https://"+lang+".wikipedia.org/w/api.php?action=query&list=search&srsearch="+encodeURIComponent(query)+"&format=json&utf8=1&srlimit=10"},
+  {name:"Bing RSS",kind:"rss",url:"https://www.bing.com/search?format=rss&mkt="+(spanish?"es-MX":"en-US")+"&setlang="+(spanish?"es-MX":"en-US")+"&q="+encodeURIComponent(query)},
+  {name:"DuckDuckGo HTML",kind:"html",url:"https://html.duckduckgo.com/html/?q="+encodeURIComponent(query)},
+  {name:"DuckDuckGo Lite",kind:"html",url:"https://lite.duckduckgo.com/lite/?q="+encodeURIComponent(query)}
  ];
  const failures=[];
  for(const endpoint of endpoints){
   try{
-   const response=await fetch(endpoint.url,{headers:{"User-Agent":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"application/rss+xml,application/xml,text/xml,text/html;q=0.9,*/*;q=0.8"},signal:AbortSignal.timeout(9000)});
+   const response=await fetch(endpoint.url,{headers:{"User-Agent":"NEXUS-AI/1.0 (educational research assistant)","Accept":endpoint.kind==="json"?"application/json":"application/rss+xml,application/xml,text/xml,text/html;q=0.9,*/*;q=0.8"},signal:AbortSignal.timeout(endpoint.kind==="json"?7000:9000)});
    if(!response.ok){failures.push(endpoint.name+": HTTP "+response.status);continue}
    const body=await response.text(),results=[];
-   if(endpoint.name==="Bing RSS"){
-    const items=body.match(/<item\b[\s\S]*?<\/item>/gi)||[];
+   if(endpoint.kind==="json"){
+    let data;try{data=JSON.parse(body)}catch{throw new Error("respuesta JSON inválida")}
+    for(const item of data.query?.search||[]){
+     const title=String(item.title||"").trim();
+     if(!title)continue;
+     const url="https://"+lang+".wikipedia.org/wiki/"+encodeURIComponent(title.replace(/ /g,"_"));
+     results.push({url,title,description:htmlText(item.snippet||"")});
+     if(results.length>=10)break;
+    }
+   }else if(endpoint.kind==="rss"){
+    const items=body.match(/<(item|entry)\b[\s\S]*?<\/\1>/gi)||[];
     for(const item of items){
      const titleMatch=item.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i);
-     const linkMatch=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);
-     const descMatch=item.match(/<description(?:\s[^>]*)?>([\s\S]*?)<\/description>/i);
-     if(!titleMatch||!linkMatch)continue;
+     const linkTag=item.match(/<link\b[^>]*>/i);
+     const linkText=item.match(/<link(?:\s[^>]*)?>([\s\S]*?)<\/link>/i);
+     const descMatch=item.match(/<(description|summary)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/i);
+     if(!titleMatch)continue;
+     let raw=linkText?linkText[1].trim():"";
+     if(!raw&&linkTag){const href=linkTag[0].match(/\bhref=["']([^"']+)/i);if(href)raw=href[1]}
      const title=htmlText(titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1"));
-     const raw=decodeHtml(linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim());
-     const description=descMatch?htmlText(descMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")):"";
-     const url=safeHttpUrl(raw);
+     raw=decodeHtml(raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1"));
+     const url=safeHttpUrl(raw),description=descMatch?htmlText(descMatch[2].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1")):"";
      if(url&&title&&title.length>2&&!results.some(x=>x.url===url))results.push({url,title,description});
      if(results.length>=10)break;
     }
@@ -100,9 +112,9 @@ async function webSearch(topic){
      if(results.length>=10)break;
     }
    }
-   const relevant=results.filter(x=>!isBlockedResearchUrl(x.url)&&resultRelevance(x,topic)>=0.48&&(!isSpanishQuestion(topic)||isSpanishResult(x)));
+   const relevant=results.filter(x=>!isBlockedResearchUrl(x.url)&&resultRelevance(x,topic)>=0.35&&(!spanish||isSpanishResult(x)));
    if(relevant.length)return{results:relevant.slice(0,5),engine:endpoint.name,query};
-   failures.push(endpoint.name+": respondió, pero no devolvió enlaces reconocibles");
+   failures.push(endpoint.name+": encontró "+results.length+" enlaces, pero ninguno superó los filtros de idioma y relevancia");
   }catch(e){failures.push(endpoint.name+": "+e.message)}
  }
  throw new Error("Ningún buscador devolvió resultados utilizables. "+failures.join(" | "));
