@@ -168,14 +168,19 @@ function isSpanishQuestion(topic){
 }
 function isSpanishResult(item){
  const title=String(item.title||"").toLocaleLowerCase("es");
- let host="";try{host=new URL(item.url).hostname.toLowerCase().replace(/^www\./,"")}catch{}
- if(/(^|\.)pt$|(^|\.)it$|pt\.wikipedia\.org|it\.wikipedia\.org|pt-khanacademy|somatematica\.com\.br|matematica\.pt/.test(host))return false;
- if(/(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)tiktok\.com$|(^|\.)facebook\.com$|(^|\.)instagram\.com$|(^|\.)x\.com$|(^|\.)twitter\.com$/.test(host))return false;
- if(/wikipedia\.org/.test(host))return host==="es.wikipedia.org";
- if(/khanacademy\.org/.test(host))return host==="es.khanacademy.org"||/español|matemáticas/.test(title);
- if(/toda.?materia|educa|unam|gob\.mx|edu\.mx|concepto\.de/.test(host))return true;
- if(/\b(mathematics|matematica|matemática)\b/.test(title)&&/\b(aulas|exercícios|conteúdos|matematica\.pt)\b/.test(title))return false;
- return !/\b(mathematics|matematica|matemática)\b/.test(title)||/[áéíóúñ]/.test(title)||/\b(español|castellano|matemáticas)\b/.test(title);
+ let url;try{url=new URL(item.url)}catch{return false}
+ const host=url.hostname.toLowerCase().replace(/^www\\./,""),path=(url.pathname+url.search).toLowerCase();
+ if(isBlockedResearchUrl(item.url))return false;
+ if(/(^|\\.)pt$|(^|\\.)it$|pt\\.wikipedia\\.org|it\\.wikipedia\\.org|pt-khanacademy|somatematica\\.com\\.br|matematica\\.pt/.test(host))return false;
+ if(host==="es.wikipedia.org"||host==="es.khanacademy.org")return true;
+ if(/(^|\\.)minecraft\\.net$/.test(host))return /\\/(es-es|es-mx|es-ar|es-cl|es-co)(\\/|$)/.test(path);
+ if(host==="play.google.com"||host==="apps.microsoft.com")return /([?&](hl|locale)=es([-_][a-z]{2})?([&#]|$))/.test(path);
+ if(/(^|\\.)(gob\\.mx|edu\\.mx|unam\\.mx|edu\\.es)$/.test(host))return true;
+ if(/(^|\\.)toda.?materia\\.com$|(^|\\.)concepto\\.de$|(^|\\.)significados\\.com$/.test(host))return true;
+ const spanishWords=/\\b(español|castellano|qué es|que es|videojuego|juego de|construcción|supervivencia|aventura|mundos|bloques|jugabilidad|educación|definición)\\b/i;
+ const englishWords=/\\b(welcome to|download|free download|official site|java edition|apps on google play|dream it build it)\\b/i;
+ if(englishWords.test(title)&&!spanishWords.test(title))return false;
+ return /[áéíóúñ¿¡]/.test(title)||spanishWords.test(title)||/(^|\\.)(es|mx)$/.test(host)||/\\/(es|es-mx|es-es)(\\/|$)/.test(path)||/[?&](hl|locale)=es([-_][a-z]{2})?([&#]|$)/.test(path);
 }
 function translationSourceLanguage(text){
  const s=String(text||"").toLocaleLowerCase("es");
@@ -236,19 +241,13 @@ async function summarizeResearch(topic,pages){
  }
  let sentences=chosen.map(x=>x.sentence);
  let translatedCount=0,translationFailures=0;
- if(isSpanishQuestion(topic)&&sentences.length){
-  const results=await Promise.all(sentences.map(async sentence=>{
-   try{return{ text:await translateToSpanish(sentence),ok:true }}
-   catch(error){translationFailures++;console.warn("No se pudo traducir un fragmento:",error.message);return{ text:"",ok:false }}
-  }));
-  sentences=results.filter(x=>x.ok).map(x=>x.text);
-  translatedCount=sentences.length;
- }
+ // Las búsquedas en español solo admiten páginas identificadas como españolas.
+ // No traducir de nuevo esos fragmentos: evita depender de servicios externos y altera menos el contenido.
  const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\n   "+p.url+"\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
  const summary=sentences.slice(0,3).map(x=>"• "+x).join("\n")||(isSpanishQuestion(topic)?"No se pudo obtener una traducción fiable de los fragmentos consultados. No mostraré el texto original como si estuviera en español.":"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.");
  const details=sentences.slice(3,6).map(x=>"• "+x).join("\n");
  const intro="RESPUESTA SOBRE: "+String(topic||"").trim();
- return [intro,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+(translatedCount?"Se tradujeron "+translatedCount+" fragmentos al español. ":"")+(translationFailures?"Se omitieron "+translationFailures+" fragmentos porque el servicio de traducción no respondió; no se mostraron como si estuvieran traducidos. ":"")+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\n");
+ return [intro,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+"Los fragmentos se extraen directamente de las páginas en español; no se usa traducción automática. "+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\n");
 }
 async function runResearchJob(jobId){
  if(!pool)return;
