@@ -40,6 +40,7 @@ function researchQuery(topic){
  if(isSpanishQuestion(raw)){
   const lower=raw.toLocaleLowerCase("es");
   if(/\bnfl\b/.test(lower))return '"National Football League" qué es liga profesional fútbol americano en español';
+  if(/\bminecraft\b/.test(lower))return '"Minecraft" videojuego qué es construcción aventura supervivencia explicación en español';
   if(/\bmatem[aá]tic/.test(lower))return '"matemáticas" qué son definición explicación en español';
   return '"'+phrase+'" qué es definición explicación en español';
  }
@@ -48,7 +49,7 @@ function researchQuery(topic){
 
 const RESEARCH_STOPWORDS=new Set(["que","qué","es","son","la","el","los","las","un","una","unos","unas","de","del","al","y","o","en","por","para","con","sobre","como","cómo","quien","quién","cuando","cuándo","donde","dónde","cual","cuál","cuanto","cuánto","dime","explica","define","me","se","su","sus","lo","mi","tu","the","what","is","are","of","a","an","and","in","on","for","to","who","how","does","do"]);
 function coreTopicTerms(topic){return [...new Set(tokenize(topic).filter(t=>t.length>2&&!RESEARCH_STOPWORDS.has(t)))];}
-function isBlockedResearchUrl(raw){try{return /(^|\\.)youtube\\.com$|(^|\\.)youtu\\.be$|(^|\\.)tiktok\\.com$|(^|\\.)facebook\\.com$|(^|\\.)instagram\\.com$|(^|\\.)x\\.com$|(^|\\.)twitter\\.com$/.test(new URL(raw).hostname.toLowerCase())}catch{return true}}
+function isBlockedResearchUrl(raw){try{return /(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)tiktok\.com$|(^|\.)facebook\.com$|(^|\.)instagram\.com$|(^|\.)x\.com$|(^|\.)twitter\.com$/.test(new URL(raw).hostname.toLowerCase())}catch{return true}}
 function resultRelevance(item,topic){
  const terms=coreTopicTerms(topic);
  if(!terms.length)return 0;
@@ -169,6 +170,7 @@ function isSpanishResult(item){
  const title=String(item.title||"").toLocaleLowerCase("es");
  let host="";try{host=new URL(item.url).hostname.toLowerCase().replace(/^www\./,"")}catch{}
  if(/(^|\.)pt$|(^|\.)it$|pt\.wikipedia\.org|it\.wikipedia\.org|pt-khanacademy|somatematica\.com\.br|matematica\.pt/.test(host))return false;
+ if(/(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)tiktok\.com$|(^|\.)facebook\.com$|(^|\.)instagram\.com$|(^|\.)x\.com$|(^|\.)twitter\.com$/.test(host))return false;
  if(/wikipedia\.org/.test(host))return host==="es.wikipedia.org";
  if(/khanacademy\.org/.test(host))return host==="es.khanacademy.org"||/español|matemáticas/.test(title);
  if(/toda.?materia|educa|unam|gob\.mx|edu\.mx|concepto\.de/.test(host))return true;
