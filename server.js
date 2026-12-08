@@ -169,18 +169,18 @@ function isSpanishQuestion(topic){
 function isSpanishResult(item){
  const title=String(item.title||"").toLocaleLowerCase("es");
  let url;try{url=new URL(item.url)}catch{return false}
- const host=url.hostname.toLowerCase().replace(/^www\\./,""),path=(url.pathname+url.search).toLowerCase();
+ const host=url.hostname.toLowerCase().replace(/^www\./,""),path=(url.pathname+url.search).toLowerCase();
  if(isBlockedResearchUrl(item.url))return false;
- if(/(^|\\.)pt$|(^|\\.)it$|pt\\.wikipedia\\.org|it\\.wikipedia\\.org|pt-khanacademy|somatematica\\.com\\.br|matematica\\.pt/.test(host))return false;
+ if(/(^|\.)pt$|(^|\.)it$|pt\.wikipedia\.org|it\.wikipedia\.org|pt-khanacademy|somatematica\.com\.br|matematica\.pt/.test(host))return false;
  if(host==="es.wikipedia.org"||host==="es.khanacademy.org")return true;
- if(/(^|\\.)minecraft\\.net$/.test(host))return /\\/(es-es|es-mx|es-ar|es-cl|es-co)(\\/|$)/.test(path);
+ if(/(^|\.)minecraft\.net$/.test(host))return /\/(es-es|es-mx|es-ar|es-cl|es-co)(\/|$)/.test(path);
  if(host==="play.google.com"||host==="apps.microsoft.com")return /([?&](hl|locale)=es([-_][a-z]{2})?([&#]|$))/.test(path);
- if(/(^|\\.)(gob\\.mx|edu\\.mx|unam\\.mx|edu\\.es)$/.test(host))return true;
- if(/(^|\\.)toda.?materia\\.com$|(^|\\.)concepto\\.de$|(^|\\.)significados\\.com$/.test(host))return true;
- const spanishWords=/\\b(español|castellano|qué es|que es|videojuego|juego de|construcción|supervivencia|aventura|mundos|bloques|jugabilidad|educación|definición)\\b/i;
- const englishWords=/\\b(welcome to|download|free download|official site|java edition|apps on google play|dream it build it)\\b/i;
+ if(/(^|\.)(gob\.mx|edu\.mx|unam\.mx|edu\.es)$/.test(host))return true;
+ if(/(^|\.)toda.?materia\.com$|(^|\.)concepto\.de$|(^|\.)significados\.com$/.test(host))return true;
+ const spanishWords=/\b(español|castellano|qué es|que es|videojuego|juego de|construcción|supervivencia|aventura|mundos|bloques|jugabilidad|educación|definición)\b/i;
+ const englishWords=/\b(welcome to|download|free download|official site|java edition|apps on google play|dream it build it)\b/i;
  if(englishWords.test(title)&&!spanishWords.test(title))return false;
- return /[áéíóúñ¿¡]/.test(title)||spanishWords.test(title)||/(^|\\.)(es|mx)$/.test(host)||/\\/(es|es-mx|es-es)(\\/|$)/.test(path)||/[?&](hl|locale)=es([-_][a-z]{2})?([&#]|$)/.test(path);
+ return /[áéíóúñ¿¡]/.test(title)||spanishWords.test(title)||/(^|\.)(es|mx)$/.test(host)||/\/(es|es-mx|es-es)(\/|$)/.test(path)||/[?&](hl|locale)=es([-_][a-z]{2})?([&#]|$)/.test(path);
 }
 function translationSourceLanguage(text){
  const s=String(text||"").toLocaleLowerCase("es");
