@@ -34,12 +34,18 @@ function htmlText(html){return decodeHtml(String(html||"").replace(/<(script|sty
 function safeHttpUrl(raw){try{const u=new URL(raw);if(!["http:","https:"].includes(u.protocol)||u.username||u.password)return null;const h=u.hostname.toLowerCase();if(h==="localhost"||h==="127.0.0.1"||h==="0.0.0.0"||h==="::1"||h.endsWith(".local")||/^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h))return null;return u.href}catch{return null}}
 
 function researchQuery(topic){
- const terms=tokenize(topic).filter(t=>t.length>2&&!/^(que|como|cuando|donde|cual|quien|porque|definicion|explicacion|informacion|sobre)$/.test(t));
- const core=[...new Set(terms)];
- if(!core.length)return String(topic||"").trim();
- const phrase=core.join(" ");
- return '"'+phrase+'" definición concepto explicación';
+ const raw=String(topic||"").trim(),terms=tokenize(raw).filter(t=>t.length>2&&!/^(que|como|cuando|donde|cual|quien|porque|definicion|explicacion|informacion|sobre|dime|explica)$/.test(t));
+ const core=[...new Set(terms)],phrase=core.join(" ");
+ if(!phrase)return raw;
+ if(isSpanishQuestion(raw)){
+  const lower=raw.toLocaleLowerCase("es");
+  if(/\bnfl\b/.test(lower))return '"National Football League" qué es liga profesional fútbol americano en español';
+  if(/\bmatem[aá]tic/.test(lower))return '"matemáticas" qué son definición explicación en español';
+  return '"'+phrase+'" qué es definición explicación en español';
+ }
+ return '"'+phrase+'" definition overview';
 }
+
 function resultRelevance(item,topic){
  const terms=tokenize(topic).filter(t=>t.length>2);
  if(!terms.length)return 1;
@@ -163,28 +169,43 @@ function isSpanishResult(item){
  if(/\b(mathematics|matematica|matemática)\b/.test(title)&&/\b(aulas|exercícios|conteúdos|matematica\.pt)\b/.test(title))return false;
  return !/\b(mathematics|matematica|matemática)\b/.test(title)||/[áéíóúñ]/.test(title)||/\b(español|castellano|matemáticas)\b/.test(title);
 }
+function translationSourceLanguage(text){
+ const s=String(text||"").toLocaleLowerCase("es");
+ if(/[ãõç]/.test(s)||/\b(não|uma|para|com|sobre|também|futebol|equipe|jogadores)\b/.test(s))return "pt";
+ if(/[àèìòù]/.test(s)||/\b(che|della|degli|nella|sono|calcio|campionato)\b/.test(s))return "it";
+ if(/[äöüß]/.test(s)||/\b(der|die|das|und|ist|nicht)\b/.test(s))return "de";
+ if(/[àâçéèêëîïôûùüÿœ]/.test(s)||/\b(les|des|une|avec|pour|dans|est|sont)\b/.test(s))return "fr";
+ return "en";
+}
 async function translateToSpanish(text){
  const input=String(text||"").trim();
  if(!input)return input;
- const chunks=[];
- for(let i=0;i<input.length;i+=3200)chunks.push(input.slice(i,i+3200));
- const translated=[];
- for(const chunk of chunks){
-  try{
-   const url="https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q="+encodeURIComponent(chunk);
-   const response=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0"},signal:AbortSignal.timeout(10000)});
-   if(!response.ok)throw new Error("HTTP "+response.status);
+ const source=translationSourceLanguage(input);
+ try{
+  const url="https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q="+encodeURIComponent(input);
+  const response=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0"},signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw new Error("Google Translate HTTP "+response.status);
+  const data=await response.json();
+  const output=Array.isArray(data?.[0])?data[0].map(part=>part?.[0]||"").join(""):"";
+  if(output.trim()&&output.trim().toLowerCase()!==input.toLowerCase())return output.trim();
+  throw new Error("Google Translate devolvió el texto sin traducir");
+ }catch(googleError){
+  const chunks=[];
+  for(let i=0;i<input.length;i+=430)chunks.push(input.slice(i,i+430));
+  const translated=[];
+  for(const chunk of chunks){
+   const url="https://api.mymemory.translated.net/get?q="+encodeURIComponent(chunk)+"&langpair="+source+"%7Ces";
+   const response=await fetch(url,{headers:{"User-Agent":"NEXUS-AI/1.0"},signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw new Error("Google Translate falló y MyMemory respondió HTTP "+response.status);
    const data=await response.json();
-   const output=Array.isArray(data?.[0])?data[0].map(part=>part?.[0]||"").join(""):"";
-   if(!output.trim())throw new Error("Respuesta de traducción vacía");
-   translated.push(output);
-  }catch(error){
-   console.warn("Traducción automática no disponible:",error.message);
-   translated.push(chunk);
+   const output=String(data?.responseData?.translatedText||"").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(Number(n))).replace(/&quot;/g,'"').replace(/&#39;/g,"'");
+   if(Number(data?.responseStatus)!==200||!output.trim()||output.trim().toLowerCase()===chunk.trim().toLowerCase())throw new Error("Los servicios de traducción no devolvieron una traducción válida");
+   translated.push(output.trim());
   }
+  return translated.join(" ");
  }
- return translated.join("");
 }
+
 function researchSentences(text){
  const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app|exercícios|aulas de matemática|conteúdos escolares|destaques de matemática|fichas|exames)/i;
  return String(text||"").replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim().replace(/\s*\[\s*\d+\s*\]/g,"").replace(/\s*\(\s*(?:ver|véase|veja)\s+[^)]*\)/gi,""))
@@ -206,18 +227,20 @@ async function summarizeResearch(topic,pages){
   chosen.push(item);hostCounts[host]=(hostCounts[host]||0)+1;if(chosen.length>=6)break;
  }
  let sentences=chosen.map(x=>x.sentence);
- let translated=false;
+ let translatedCount=0,translationFailures=0;
  if(isSpanishQuestion(topic)&&sentences.length){
-  const marker="\n<<<NEXUS_FRAGMENT>>>\n";
-  const result=await translateToSpanish(sentences.join(marker));
-  const parts=result.split(marker);
-  if(parts.length===sentences.length){sentences=parts.map(x=>x.trim());translated=true}
+  const results=await Promise.all(sentences.map(async sentence=>{
+   try{return{ text:await translateToSpanish(sentence),ok:true }}
+   catch(error){translationFailures++;console.warn("No se pudo traducir un fragmento:",error.message);return{ text:"",ok:false }}
+  }));
+  sentences=results.filter(x=>x.ok).map(x=>x.text);
+  translatedCount=sentences.length;
  }
  const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\n   "+p.url+"\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
- const summary=sentences.slice(0,3).map(x=>"• "+x).join("\n");
+ const summary=sentences.slice(0,3).map(x=>"• "+x).join("\n")||(isSpanishQuestion(topic)?"No se pudo obtener una traducción fiable de los fragmentos consultados. No mostraré el texto original como si estuviera en español.":"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.");
  const details=sentences.slice(3,6).map(x=>"• "+x).join("\n");
  const intro="RESPUESTA SOBRE: "+String(topic||"").trim();
- return [intro,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+(translated?"Los fragmentos en otros idiomas se tradujeron automáticamente al español. ":"")+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\n");
+ return [intro,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación, publicidad y referencias numéricas sueltas. "+(translatedCount?"Se tradujeron "+translatedCount+" fragmentos al español. ":"")+(translationFailures?"Se omitieron "+translationFailures+" fragmentos porque el servicio de traducción no respondió; no se mostraron como si estuvieran traducidos. ":"")+"La traducción facilita la lectura, pero no sustituye la verificación independiente de cada afirmación."].join("\n");
 }
 async function runResearchJob(jobId){
  if(!pool)return;
