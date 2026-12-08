@@ -111,7 +111,7 @@ async function fetchPageSafely(startUrl){
  let current=safeHttpUrl(startUrl);
  if(!current)throw new Error("URL no permitida");
  for(let hop=0;hop<=5;hop++){
-  const response=await fetch(current,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(8000)});
+  const response=await fetch(current,{headers:{"User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36","Accept":"text/html,application/xhtml+xml,text/plain"},redirect:"manual",signal:AbortSignal.timeout(5000)});
   if(response.status>=300&&response.status<400){
    const location=response.headers.get("location");
    if(!location)throw new Error("Redirección sin destino");
@@ -201,7 +201,7 @@ async function translateToSpanish(text){
   const translated=[];
   for(const chunk of chunks){
    const url="https://api.mymemory.translated.net/get?q="+encodeURIComponent(chunk)+"&langpair="+source+"%7Ces";
-   const response=await fetch(url,{headers:{"User-Agent":"NEXUS-AI/1.0"},signal:AbortSignal.timeout(10000)});
+   const response=await fetch(url,{headers:{"User-Agent":"NEXUS-AI/1.0"},signal:AbortSignal.timeout(5000)});
    if(!response.ok)throw new Error("Google Translate falló y MyMemory respondió HTTP "+response.status);
    const data=await response.json();
    const output=String(data?.responseData?.translatedText||"").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(Number(n))).replace(/&quot;/g,'"').replace(/&#39;/g,"'");
@@ -287,24 +287,21 @@ function sourceReliability(item){
  return{score:0.5,label:"limitada: origen no identificado"};
 }
 function rankLearnedKnowledge(message,items){
- const terms=tokenize(message);
+ const terms=coreTopicTerms(message);
+ if(!terms.length)return[];
  return items
- .filter(x=>["uploaded_file","web_research","user","chat_command","chat_statement","built_in_logic"].includes(x.source)||["hypothesis","claim_needs_evidence","verified","inferred"].includes(x.status))
- .filter(x=>{
-  const content=String(x.content||"").trim();
-  if(content.length<100&&/^¿?\\s*(que|qué|quien|quién|como|cómo|cuando|cuándo|donde|dónde)\\b/i.test(content))return false;
-  return content.length>=35;
- })
+ .filter(x=>x.source!=="web_research")
+ .filter(x=>["uploaded_file","user","chat_command","chat_statement","built_in_logic"].includes(x.source)||["hypothesis","claim_needs_evidence","verified","inferred"].includes(x.status))
+ .filter(x=>String(x.content||"").trim().length>=35)
  .map(x=>{
   const words=tokenize(x.content||"");
   const hits=terms.filter(t=>words.includes(t));
   const quality=sourceReliability(x);
-  const sourceBoost=x.source==="web_research"?0.12:0;
-  return{...x,score:Math.min(1,(terms.length?hits.length/terms.length:0)+sourceBoost),matched:hits.length,reliability:quality.score,reliabilityLabel:quality.label};
+  return{...x,score:hits.length/terms.length,matched:hits.length,reliability:quality.score,reliabilityLabel:quality.label};
  })
- .filter(x=>x.matched>0&&x.score>=0.22)
+ .filter(x=>x.matched>0&&x.score>=0.6)
  .sort((a,b)=>(b.score*0.75+b.reliability*0.25)-(a.score*0.75+a.reliability*0.25))
- .slice(0,5);
+ .slice(0,3);
 }
 function possibleDisagreement(rows){
  for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
