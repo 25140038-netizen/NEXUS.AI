@@ -119,16 +119,16 @@ async function fetchPageSafely(startUrl){
 }
 function extractPageContent(html){
  let source=String(html||"");
- const mainMatch=source.match(/<(main|article)\\b[^>]*>[\\s\\S]*?<\\/\\1>/i);
+ const mainMatch=source.match(/<(main|article)\b[^>]*>[\s\S]*?<\/\1>/i);
  if(mainMatch)source=mainMatch[0];
  source=source
-  .replace(/<(script|style|noscript|svg|nav|footer|header|aside|form|button|iframe|template)[^>]*>[\\s\\S]*?<\\/\\1>/gi," ")
-  .replace(/<(div|section|ul|ol)[^>]*(?:class|id)=[\\"'][^\\"']*(?:cookie|banner|promo|advert|newsletter|subscribe|video|carousel|menu|navigation|social|survey|modal|related|recommend|login|account|breadcrumb|skip|ticker|scoreboard)[^\\"']*[\\"'][^>]*>[\\s\\S]*?<\\/\\1>/gi," ")
-  .replace(/<(br|\\/p|\\/div|\\/li|\\/h[1-6]|\\/section|\\/article)[^>]*>/gi,"\\n");
- return htmlText(source).split(/\\s+/).join(" ").trim();
+  .replace(/<(script|style|noscript|svg|nav|footer|header|aside|form|button|iframe|template)[^>]*>[\s\S]*?<\/\1>/gi," ")
+  .replace(/<(div|section|ul|ol)[^>]*(?:class|id)=[\"'][^\"']*(?:cookie|banner|promo|advert|newsletter|subscribe|video|carousel|menu|navigation|social|survey|modal|related|recommend|login|account|breadcrumb|skip|ticker|scoreboard)[^\"']*[\"'][^>]*>[\s\S]*?<\/\1>/gi," ")
+  .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/section|\/article)[^>]*>/gi,"\n");
+ return htmlText(source).split(/\s+/).join(" ").trim();
 }
 function pageDescription(html){
- const patterns=[/<meta[^>]+name=[\\"']description[\\"'][^>]+content=[\\"']([^\\"']+)/i,/<meta[^>]+property=[\\"']og:description[\\"'][^>]+content=[\\"']([^\\"']+)/i];
+ const patterns=[/<meta[^>]+name=[\"']description[\"'][^>]+content=[\"']([^\"']+)/i,/<meta[^>]+property=[\"']og:description[\"'][^>]+content=[\"']([^\"']+)/i];
  for(const pattern of patterns){const m=String(html||"").match(pattern);if(m)return htmlText(m[1]).slice(0,600)}
  return "";
 }
@@ -151,8 +151,8 @@ function topicTerms(topic){
 }
 function researchSentences(text){
  const noise=/(skip to|cookie|privacy policy|sign in|subscribe|newsletter|survey|restart your|resubscribe|get the .* bundle|watch now|live:|videos? |game preview|press conferences|menu|all rights reserved|advertisement|shop now|buy tickets|download the app)/i;
- return String(text||"").replace(/\\s+/g," ").split(/(?<=[.!?])\\s+/).map(s=>s.trim())
-  .filter(s=>s.length>=65&&s.length<=420&&!noise.test(s)&&/[a-záéíóúñ]{3,}\\s+[a-záéíóúñ]{3,}/i.test(s));
+ return String(text||"").replace(/\s+/g," ").split(/(?<=[.!?])\s+/).map(s=>s.trim())
+  .filter(s=>s.length>=65&&s.length<=420&&!noise.test(s)&&/[a-záéíóúñ]{3,}\s+[a-záéíóúñ]{3,}/i.test(s));
 }
 function summarizeResearch(topic,pages){
  const terms=topicTerms(topic),ranked=[];
@@ -164,15 +164,15 @@ function summarizeResearch(topic,pages){
  const chosen=[],hostCounts={};
  for(const item of ranked){
   const normalized=item.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100);
-  let host="";try{host=new URL(item.page.url).hostname.replace(/^www\\./,"")}catch{}
+  let host="";try{host=new URL(item.page.url).hostname.replace(/^www\./,"")}catch{}
   if(chosen.some(x=>x.sentence.toLowerCase().replace(/[^a-záéíóúñ0-9 ]/gi,"").slice(0,100)===normalized))continue;
   if((hostCounts[host]||0)>=2)continue;
   chosen.push(item);hostCounts[host]=(hostCounts[host]||0)+1;if(chosen.length>=6)break;
  }
- const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\\n   "+p.url+"\\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
- const summary=chosen.slice(0,3).map(x=>"• "+x.sentence).join("\\n");
- const details=chosen.slice(3,6).map(x=>"• "+x.sentence).join("\\n");
- return ["RESPUESTA SOBRE: "+topic,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación y publicidad y se priorizó el texto principal. Estos fragmentos son evidencia inicial, no una verificación independiente de cada afirmación."].join("\\n");
+ const sourceLines=pages.map((p,i)=>(i+1)+". "+p.title+"\n   "+p.url+"\n   Fiabilidad inicial: "+sourceReliability({evidence:p.url}).label);
+ const summary=chosen.slice(0,3).map(x=>"• "+x.sentence).join("\n");
+ const details=chosen.slice(3,6).map(x=>"• "+x.sentence).join("\n");
+ return ["RESPUESTA SOBRE: "+topic,"","RESUMEN",summary||"Las páginas consultadas no ofrecieron suficientes frases claras del tema para elaborar una explicación fiable.","",...(details?["DETALLES IMPORTANTES",details,""]:[]),"FUENTES CONSULTADAS",sourceLines.join("\n"),"","NOTA DE VERIFICACIÓN","Se filtraron elementos de navegación y publicidad y se priorizó el texto principal. Estos fragmentos son evidencia inicial, no una verificación independiente de cada afirmación."].join("\n");
 }
 async function runResearchJob(jobId){
  if(!pool)return;
